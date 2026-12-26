@@ -4,6 +4,7 @@ const VerificationCode = require('../models/VerificationCode');
 const { sendEmail, otpEmailTemplate } = require('./email.service');
 
 const OTP_TTL_MINUTES = 15;
+const MAX_ATTEMPTS = 5;
 
 function generateOtp() {
   return crypto.randomInt(100000, 999999).toString();
@@ -45,6 +46,10 @@ async function verifyOtp(user, purpose, code) {
 
   if (!record) return false;
   if (record.expiresAt < new Date()) return false;
+
+  // Each guess is counted before it is checked, so parallel requests cannot get extra tries.
+  const counted = await VerificationCode.findOneAndUpdate({ _id: record._id, consumed: false, attempts: { $not: { $gte: MAX_ATTEMPTS } } }, { $inc: { attempts: 1 } });
+  if (!counted) return false;
 
   const match = await bcrypt.compare(code, record.codeHash);
   if (!match) return false;

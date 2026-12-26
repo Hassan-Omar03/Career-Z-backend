@@ -15,6 +15,21 @@ function signRefreshToken(user) {
   });
 }
 
+// Proof that the first step (password or social provider) passed. Signed with its own secret, so it
+// can never be used as an access token.
+const challengeSecret = () => `${env.jwt.accessSecret}:two-factor`;
+function signTwoFactorChallenge(user) {
+  return jwt.sign({ sub: user._id.toString() }, challengeSecret(), { expiresIn: '15m' });
+}
+
+function isTwoFactorChallengeFor(token, user) {
+  try {
+    return jwt.verify(String(token || ''), challengeSecret()).sub === user._id.toString();
+  } catch {
+    return false;
+  }
+}
+
 function hashToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
@@ -53,6 +68,8 @@ function verifyRefreshToken(token) {
 }
 
 module.exports = {
+  signTwoFactorChallenge,
+  isTwoFactorChallengeFor,
   signAccessToken,
   signRefreshToken,
   issueTokenPair,

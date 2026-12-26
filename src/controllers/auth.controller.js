@@ -156,11 +156,11 @@ const login = asyncHandler(async (req, res) => {
     // Authenticator app users type the code from their app; nothing is emailed.
     if (user.twoFactorMethod === 'totp') {
       await recordLoginAttempt({ email, ip, userAgent, success: true, reason: '2fa_challenge_totp' });
-      return ok(res, { twoFactorRequired: true, method: 'totp', email: user.email }, 'Enter the 6-digit code from your authenticator app, or a backup code.');
+      return ok(res, { twoFactorRequired: true, method: 'totp', email: user.email, challenge: tokenService.signTwoFactorChallenge(user) }, 'Enter the 6-digit code from your authenticator app, or a backup code.');
     }
     await otpService.issueOtp(user, 'login_2fa');
     await recordLoginAttempt({ email, ip, userAgent, success: true, reason: '2fa_challenge_sent' });
-    return ok(res, { twoFactorRequired: true, method: 'email', email: user.email }, 'Enter the login code sent to your email.');
+    return ok(res, { twoFactorRequired: true, method: 'email', email: user.email, challenge: tokenService.signTwoFactorChallenge(user) }, 'Enter the login code sent to your email.');
   }
 
   user.lastLoginAt = new Date();
@@ -235,12 +235,15 @@ const verifyLogin2FA = asyncHandler(async (req, res) => {
   const ip = req.ip;
   const userAgent = req.headers['user-agent'];
   if (!email || !rawCode) throw new AppError('Email and code are required.', 422);
+  if (await BlockedIp.findOne({ ip })) throw new AppError('This network address has been blocked. Contact support if you believe this is an error.', 403);
 
   const user = await User.findOne({ email: email.toLowerCase() }).select('+totp');
   if (!user) throw new AppError('Invalid request.', 400);
 
-  // A password must have been checked first: only accounts with 2FA on reach this step.
+  // Only accounts with 2FA on reach this step, and only after the password (or social provider) passed.
   if (!user.twoFactorEnabled) throw new AppError('Invalid request.', 400);
+  if (!tokenService.isTwoFactorChallengeFor(req.body.challenge, user)) throw new AppError('Your sign-in step expired. Enter your email and password again.', 401);
+  if (user.status !== 'active') throw new AppError('This account is not active.', 403);
   const valid = user.twoFactorMethod === 'totp'
     ? await require('../services/totp.service').verifyUserCode(user, rawCode)
     : await otpService.verifyOtp(user, 'login_2fa', codeOf(rawCode));

@@ -7,7 +7,19 @@ const tokenService = require('../services/token.service');
 // PATCH /api/users/me
 const updateMe = asyncHandler(async (req, res) => {
   if(req.user.roles.includes('student')&&['fullName','phone','profilePhoto'].some(k=>req.body[k]!==undefined)){const profile=await require('../models/StudentProfile').findOne({user:req.user._id}).lean();require('../services/studentGuardianContact.service').normalize(profile||{},req.user,{required:true});}
-  const allowed = ['fullName', 'phone', 'country', 'language', 'currency', 'profilePhoto', 'coverImage', 'companyName', 'donorType', 'storeStatus', 'twoFactorEnabled'];
+  const allowed = ['fullName', 'phone', 'country', 'language', 'currency', 'profilePhoto', 'coverImage', 'companyName', 'donorType', 'storeStatus'];
+  // Two-step sign-in: turning it on is free, turning it off needs the current password, and an
+  // authenticator app is turned off first with its own code.
+  const twoFactor = req.body.twoFactorEnabled;
+  if (twoFactor !== undefined) {
+    if (typeof twoFactor !== 'boolean') throw new AppError('twoFactorEnabled must be true or false.', 422);
+    if (!twoFactor && req.user.twoFactorEnabled) {
+      if (req.user.twoFactorMethod === 'totp') throw new AppError('Turn off the authenticator app first, using a code from it.', 409);
+      const password = req.body.currentPassword;
+      if (typeof password !== 'string' || !password || !(await req.user.comparePassword(password))) throw new AppError('Enter your current password to turn off two-step sign-in.', 422);
+    }
+    req.user.twoFactorEnabled = twoFactor;
+  }
   allowed.forEach((f) => {
     if (req.body[f] !== undefined) req.user[f] = req.body[f];
   });
@@ -56,21 +68,28 @@ const deleteMe = asyncHandler(async (req, res) => {
   return ok(res, null, 'Your account has been deleted.');
 });
 
+const escapeRegex = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const maskEmail = (v) => { const [name, domain] = String(v).split('@'); return `${name.slice(0, 2)}***@${domain || ''}`; };
+
 // GET /api/users/search?q= — any signed-in user, used to pick a complaint target
 // ("who is this against?"). Deliberately not admin-only, but returns only a few
 // safe fields (no status/verification/passwordHash) and a small capped result set.
 const searchUsers = asyncHandler(async (req, res) => {
-  const q = (req.query.q || '').trim();
+  const q = String(req.query.q || '').trim().slice(0, 254);
   if (q.length < 2) return ok(res, []);
+  // Names match by part; an email only matches when typed in full, so addresses cannot be collected.
+  const email = q.toLowerCase();
 
   const users = await User.find({
     _id: { $ne: req.user._id },
-    $or: [{ fullName: { $regex: q, $options: 'i' } }, { email: { $regex: q, $options: 'i' } }]
+    status: 'active',
+    $or: [{ fullName: { $regex: escapeRegex(q), $options: 'i' } }, { email }]
   })
-    .select('fullName email phone roles')
-    .limit(8);
+    .select('fullName email roles')
+    .limit(8)
+    .lean();
 
-  return ok(res, users);
+  return ok(res, users.map((u) => ({ ...u, email: u.email === email ? u.email : maskEmail(u.email) })));
 });
 
 // ---- Admin ----
@@ -81,7 +100,7 @@ const listUsers = asyncHandler(async (req, res) => {
   const filter = {};
   if (role) filter.roles = role;
   if (status) filter.status = status;
-  if (q) filter.$or = [{ fullName: { $regex: q, $options: 'i' } }, { email: { $regex: q, $options: 'i' } }];
+  if (q) { const safe = escapeRegex(String(q)); filter.$or = [{ fullName: { $regex: safe, $options: 'i' } }, { email: { $regex: safe, $options: 'i' } }]; }
 
   const skip = (Number(page) - 1) * Number(limit);
   const [users, total] = await Promise.all([

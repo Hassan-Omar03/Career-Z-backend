@@ -49,22 +49,26 @@ test('setup, enable, sign in with the app code, no replay, backup codes, lock af
   const login = await call('POST', '/auth/login', { email: 'two@step.test', password: 'Good@Pass123' });
   assert.equal(login.body.data.twoFactorRequired, true);
   assert.equal(login.body.data.method, 'totp');
+  const challenge = login.body.data.challenge;
+  // A right code without the password step is refused, and the challenge is not an access token.
+  assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', code: totp.codeAt(secret, totp.stepNow() + 1) })).status, 401);
+  assert.equal((await fetch(base + '/auth/me', { headers: { authorization: 'Bearer ' + challenge } })).status, 401);
   // The code used to enable cannot sign in again; the next step's code can.
-  assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', code: totp.codeAt(secret, totp.stepNow()) })).status, 400);
+  assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', challenge, code: totp.codeAt(secret, totp.stepNow()) })).status, 400);
   const next = totp.codeAt(secret, totp.stepNow() + 1);
-  const [a, b] = await Promise.all([call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', code: next }), call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', code: next })]);
+  const [a, b] = await Promise.all([call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', challenge, code: next }), call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', challenge, code: next })]);
   assert.deepEqual([a.status, b.status].sort(), [200, 400], 'the same code works once even when sent twice at the same moment');
   const signedIn = a.status === 200 ? a : b;
   assert.ok(signedIn.body.data.accessToken);
   assert.equal(signedIn.body.data.user.totp, undefined);
 
-  assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', code: backups[0] })).status, 200);
-  assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', code: backups[0] })).status, 400, 'a backup code works once');
+  assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', challenge, code: backups[0] })).status, 200);
+  assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', challenge, code: backups[0] })).status, 400, 'a backup code works once');
 
   await User.updateOne({ _id: user._id }, { $set: { 'totp.failures': 0 } }); // the wrong attempts above count too
-  for (let i = 0; i < 4; i++) assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', code: '111111' })).status, 400);
-  assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', code: '111111' })).status, 400);
-  assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', code: backups[1] })).status, 429, 'locked after five wrong codes');
+  for (let i = 0; i < 4; i++) assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', challenge, code: '111111' })).status, 400);
+  assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', challenge, code: '111111' })).status, 400);
+  assert.equal((await call('POST', '/auth/login/verify-2fa', { email: 'two@step.test', challenge, code: backups[1] })).status, 429, 'locked after five wrong codes');
   await User.updateOne({ _id: user._id }, { $set: { 'totp.lockedUntil': null } });
 
   assert.equal((await call('POST', '/auth/2fa/totp/disable', { code: '123' }, user)).status, 422);

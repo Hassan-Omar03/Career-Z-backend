@@ -7,7 +7,8 @@ const verificationCodeSchema = new mongoose.Schema(
     purpose: { type: String, enum: ['email_verify', 'password_reset', 'login_2fa'], required: true },
     codeHash: { type: String, required: true },
     expiresAt: { type: Date, required: true },
-    consumed: { type: Boolean, default: false }
+    consumed: { type: Boolean, default: false },
+    attempts: { type: Number, default: 0 } // guesses tried against this code
   },
   { timestamps: true }
 );
