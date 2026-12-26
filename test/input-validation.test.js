@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 const { MongoMemoryReplSet } = require('mongodb-memory-server');
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'input-test';
 const notifications = require('../src/services/notification.service');
 mock.method(notifications, 'notify', async () => {});

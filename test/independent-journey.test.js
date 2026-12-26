@@ -10,6 +10,7 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 // homework, results, the parent's view, messaging, rating, meetings, revocation and isolation.
 // Real HTTP through src/app, so the account gate, permissions and validation all apply.
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 process.env.ONLINE_PAYMENTS_ENABLED = 'true';
 process.env.DISABLE_SUBSCRIPTION_LIMITS = 'true';
 const notifications = require('../src/services/notification.service');

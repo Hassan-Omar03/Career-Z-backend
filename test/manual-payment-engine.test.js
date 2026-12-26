@@ -8,6 +8,7 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 // Manual payments over real HTTP: CareerZ's fee to the CareerZ account, the price to the seller's
 // own account, both receipts checked by a CareerZ finance admin before anything is granted.
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 process.env.DISABLE_SUBSCRIPTION_LIMITS = 'true';
 const notifications = require('../src/services/notification.service');
 mock.method(notifications, 'notify', async () => ({}));

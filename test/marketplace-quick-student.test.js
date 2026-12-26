@@ -8,6 +8,7 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 // Marketplace: a verified student can sell (master: in the student marketplace a student is
 // both buyer and seller), and a visitor without an account buys through quick checkout.
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 process.env.DISABLE_SUBSCRIPTION_LIMITS = 'true';
 const emailService = require('../src/services/email.service');
 const mails = [];

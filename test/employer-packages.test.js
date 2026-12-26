@@ -8,6 +8,7 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 // Employer promotions and packages (master 12.18, prices by Super Admin 12.20), paid by bank
 // transfer through the manual payment engine; and the employer analytics (12.19) and dashboard (12.1).
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 process.env.DISABLE_SUBSCRIPTION_LIMITS = 'true';
 const emailService = require('../src/services/email.service');
 mock.method(emailService, 'sendEmail', async () => ({ ok: true }));

@@ -9,6 +9,7 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 // and pays the commission (CareerZ fee first, then the agent's own account); Super Admin sees
 // agents and their activity, can pause posting or cancel the licence; AI helpers need a key.
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 process.env.DISABLE_SUBSCRIPTION_LIMITS = 'true';
 const notifications = require('../src/services/notification.service');
 mock.method(notifications, 'notify', async () => ({}));

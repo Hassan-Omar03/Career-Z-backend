@@ -10,6 +10,7 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 // shipping with tracking, delivery code, timeline, notifications, cancellations with stock
 // back, unpaid orders expiring, reviews (product + seller), trust score and payout account.
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 process.env.DISABLE_SUBSCRIPTION_LIMITS = 'true';
 const emailService = require('../src/services/email.service');
 const mails = [];

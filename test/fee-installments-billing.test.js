@@ -74,10 +74,9 @@ test('4 installments are 4 monthly bills that add up to the total; year dates an
 });
 
 test('paying the 10,000: 7% = 700 is counted for CareerZ, billed on the statement, and marked paid', async () => {
-  await data('CareerZ', 'PUT', '/billing/admin/settings', { enabled: true });
   const me = await data('Owner', 'GET', '/billing/me');
-  assert.deepEqual([me.enabled, me.applies, me.agreement.signed], [true, true, false], 'the agreement is on screen');
-  await data('Owner', 'POST', '/billing/agreement', { name: 'Owner Sign', accept: true, version: me.agreement.version, phone: '03001112233', whatsapp: '03001112233' }, 201);
+  assert.deepEqual([me.enabled, me.applies, me.agreements[0].signed], [true, true, false], 'the agreement is on screen');
+  await data('Owner', 'POST', '/billing/agreement', { name: 'Owner Sign', accept: true, category: 'institute', docKey: me.agreements[0].docKey, phone: '03001112233', whatsapp: '03001112233' }, 201);
   const [fee] = await model('Fee').find({ student: u.One._id, feeType: 'tuition' });
   const q = await data('One', 'GET', `/manual-payments/quote/fee/${fee._id}`);
   assert.deepEqual([q.currency, q.price, q.commission, q.total], ['PKR', 10000, 0, 10000], 'the student pays exactly 10,000');

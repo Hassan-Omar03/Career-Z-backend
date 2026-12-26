@@ -5,6 +5,7 @@ const User = require('../models/User');
 const Setting = require('../models/Setting');
 const AppError = require('../utils/AppError');
 const billing = require('./billing.service');
+const agreements = require('./agreements.service');
 const { commissionRate } = require('../utils/receiptCalc');
 const { notify, notifyAdmins } = require('./notification.service');
 
@@ -103,7 +104,7 @@ const RESOLVERS = {
   async freelance_milestone(user, id) {
     const { order, milestone } = await require('./freelance.service').payableMilestone(user, id);
     // Like an escrow order: the whole amount goes to CareerZ, with its fee on top of the milestone.
-    const rate = await commissionRate('freelance_commission_percent', null, { amount: milestone.amount, category: order.category, product: order.service, country: user.country });
+    const rate = await agreements.rateFor({ user: order.seller, kind: 'freelance_milestone', rateKey: 'freelance_commission_percent', context: { amount: milestone.amount, category: order.category, product: order.service, country: user.country } });
     const fee = round2((milestone.amount * rate) / 100);
     return { title: `${order.title}: ${milestone.title} (held by CareerZ until you approve)`, price: round2(milestone.amount + fee), currency: order.currency, recipient: null, refs: { freelanceOrder: order._id, freelanceMilestone: milestone._id } };
   },
@@ -204,9 +205,13 @@ async function quote(user, kind, id, body = {}) {
   let commission = price;
   let sellerAmount = 0;
   let recipient = null;
+  // Whose agreement covers this payment: the payer's for agent hires and donations, else the receiver's.
+  let billedUser = item.recipient;
+  if (['agent_commission', 'donation', 'sponsorship_payment'].includes(kind)) billedUser = user._id;
+  if (kind === 'recruitment_invoice') billedUser = (await require('../models/Institution').findById(item.refs.institution).select('owner')).owner;
   if (item.recipient) {
     // A fee already fixed (an agreement invoice) is used as it is; otherwise the service rate on top.
-    rate = item.fixedCommission != null ? (price > 0 ? round2((item.fixedCommission / price) * 100) : 0) : await commissionRate(item.rateKey, null, { amount: price, country: user.country, ...item.rateContext });
+    rate = item.fixedCommission != null ? (price > 0 ? round2((item.fixedCommission / price) * 100) : 0) : await agreements.rateFor({ user: billedUser, kind, rateKey: item.rateKey, context: { amount: price, country: user.country, ...item.rateContext } });
     // A fixed fee is in the item's own currency: convert it the same way the price was.
     commission = item.fixedCommission != null ? round2(item.price > 0 ? item.fixedCommission * (price / item.price) : 0) : round2((price * rate) / 100);
     sellerAmount = price;
@@ -217,12 +222,9 @@ async function quote(user, kind, id, body = {}) {
   }
   let billed = null;
   if (direct && recipient) {
-    let billedUser = recipient._id;
-    if (kind === 'agent_commission') billedUser = user._id;
-    if (kind === 'recruitment_invoice') billedUser = (await require('../models/Institution').findById(item.refs.institution).select('owner')).owner;
     if (!open) {
-      try { await billing.assertCanTransact({ kind, billedUser, actingUser: user._id }); } catch (e) {
-        if (e.statusCode === 409) await billing.remindToSign(billedUser);
+      try { await billing.assertCanTransact({ kind, billedUser, actingUser: user._id, institution: item.rateContext?.institution }); } catch (e) {
+        if (e.statusCode === 409) await billing.remindToSign(billedUser, agreements.categoryFor(kind, item.rateContext || {}));
         throw e;
       }
     }

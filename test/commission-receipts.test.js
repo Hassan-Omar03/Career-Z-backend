@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
 const { MongoMemoryReplSet } = require('mongodb-memory-server');
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 const Setting = require('../src/models/Setting');
 const Receipt = require('../src/models/Receipt');
 const CommissionRule = require('../src/models/CommissionRule');

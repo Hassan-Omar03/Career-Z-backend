@@ -351,7 +351,9 @@ async function confirmHire(user, applicationId, body = {}) {
   const jobsOfAgreement = await Job.distinct('_id', { agreement: agreement._id });
   const confirmed = (await JobApplication.countDocuments({ job: { $in: jobsOfAgreement }, 'joining.confirmed': true })) + (await GuestApplication.countDocuments({ job: { $in: jobsOfAgreement }, 'joining.confirmed': true }));
   const calc = calculate(agreement, salary, confirmed);
-  const { platformFeePercent } = await feeSettings();
+  // The institute's own agreed percentage, if CareerZ set one.
+  const payer = await Institution.findById(agreement.institution).select('owner');
+  const platformFeePercent = await require('./agreements.service').manualRate(payer?.owner, 'institute', 'recruitment') ?? (await feeSettings()).platformFeePercent;
   const platformFee = money((calc.gross * platformFeePercent) / 100);
   const processing = 0; // manual bank transfer: no gateway charge
   const commission = await Commission.create({

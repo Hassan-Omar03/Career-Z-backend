@@ -10,6 +10,7 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 // fee from the agreement (no hardcoded rate) and 0% platform fee by default → invoice → payment
 // proof → admin verifies → agent earning available; replacement/refund only by admin decision.
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 process.env.DISABLE_SUBSCRIPTION_LIMITS = 'true';
 const emailService = require('../src/services/email.service');
 mock.method(emailService, 'sendEmail', async () => ({ ok: true }));

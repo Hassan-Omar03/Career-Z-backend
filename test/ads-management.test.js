@@ -8,6 +8,7 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 // Super Admin Ad Management: global and per-placement switches, never on live class / exam /
 // chat / wallet / payment, impressions and clicks, and an institute buying ad-free dashboards.
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 process.env.DISABLE_SUBSCRIPTION_LIMITS = 'true';
 const emailService = require('../src/services/email.service');
 mock.method(emailService, 'sendEmail', async () => ({ ok: true }));

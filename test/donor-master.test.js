@@ -9,6 +9,7 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 // checked by CareerZ; large donations state their source of funds; Super Admin sees donors and
 // their activity; the donor's impact report and forecast work from the records (AI optional).
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 process.env.DISABLE_SUBSCRIPTION_LIMITS = 'true';
 const notifications = require('../src/services/notification.service');
 mock.method(notifications, 'notify', async () => ({}));

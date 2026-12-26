@@ -42,7 +42,10 @@ const newFee = (amount) => model('Fee').create({ institution: school._id, studen
 const quote = (who, kind, id, query = '') => api(who, 'GET', `/manual-payments/quote/${kind}/${id}${query}`);
 const payDirect = (who, kind, id, amount) => api(who, 'POST', `/manual-payments/${kind}/${id}`, { phone: '03001234567', seller: leg(amount) });
 const confirm = (who, id, received = true, note = '') => api(who, 'PATCH', `/manual-payments/${id}/confirm`, { received, note });
-const signAs = async (who) => { const me = await data(who, 'GET', '/billing/me'); return api(who, 'POST', '/billing/agreement', { name: `${who} Signature`, accept: true, version: me.agreement.version, phone: '03001112233', whatsapp: '03001112233' }); };
+const signAs = async (who, category) => {
+  const a = (await data(who, 'GET', '/billing/me')).agreements.find((x) => !category || x.category === category);
+  return api(who, 'POST', '/billing/agreement', { name: `${who} Signature`, accept: true, category: a.category, docKey: a.docKey, rates: a.rateMark, phone: '03001112233', whatsapp: '03001112233' });
+};
 const entries = (who) => model('CommissionEntry').find({ account: u[who]._id }).sort({ createdAt: 1 }).lean();
 const hold = async (who) => (await model('User').findById(u[who]._id)).billingHold;
 const later = (days) => new Date(Date.now() + days * 864e5);
@@ -68,33 +71,32 @@ before(async () => {
 });
 after(async () => { await new Promise((r) => server.close(r)); await mongoose.disconnect(); await mongo.stop(); });
 
-test('switched off: nothing changes; only the Super Admin switches it on, and only with a CareerZ account saved', async () => {
-  assert.equal((await data('Owner', 'GET', '/billing/me')).enabled, false);
-  is(await api('FinanceStaff', 'PUT', '/billing/admin/settings', { enabled: true }), 403, 'finance staff');
+test('billing and agreements are always on: nobody can switch them off', async () => {
+  assert.equal((await data('Owner', 'GET', '/billing/me')).enabled, true);
+  is(await api('FinanceStaff', 'PUT', '/billing/admin/settings', { dueDays: 9 }), 403, 'finance staff');
   is(await api('Owner', 'GET', '/billing/admin'), 403, 'institute owner');
-  is(await api('CareerZ', 'PUT', '/billing/admin/settings', { enabled: true }), 409, 'no CareerZ account yet');
   is(await api('CareerZ', 'PUT', '/manual-payments/platform-account', { accountTitle: 'CareerZ', bankName: 'UBL', accountNumber: '0833272270819' }), 200, 'account');
   is(await api('CareerZ', 'PUT', '/billing/admin/settings', { suspendAfterDays: 3, restrictAfterDays: 5 }), 422, 'order of stages');
-  const fee = await newFee(700);
-  const q = (await quote('Kid', 'fee', fee._id)).body.data;
-  assert.deepEqual([q.direct, q.commission, q.total], [false, 70, 770], 'old two-receipt flow while off');
-  is(await api('CareerZ', 'PUT', '/billing/admin/settings', { enabled: true }), 200, 'switch on');
+  is(await api('CareerZ', 'PUT', '/billing/admin/settings', { enabled: false }), 200, 'ignored');
+  assert.equal((await data('Owner', 'GET', '/billing/me')).enabled, true);
 });
 
 test('agreement: no payment until the receiver signs; signature, name and version are checked', async () => {
   const fee = await newFee(1000);
   is(await quote('Kid', 'fee', fee._id), 409, 'institute has not signed');
-  const me = await data('Owner', 'GET', '/billing/me');
-  assert.equal(me.agreement.signed, false);
-  assert.deepEqual(me.agreement.rates.map((r) => r.rate), [10, 20, 5, 15, 8]);
-  is(await api('Owner', 'POST', '/billing/agreement', { name: 'Owner', version: me.agreement.version }), 422, 'not accepted');
-  is(await api('Owner', 'POST', '/billing/agreement', { name: '', accept: true, version: me.agreement.version }), 422, 'no name');
-  is(await api('Owner', 'POST', '/billing/agreement', { name: 'Owner Sign', accept: true, version: 99 }), 409, 'wrong version');
+  const [a, ...rest] = (await data('Owner', 'GET', '/billing/me')).agreements;
+  assert.deepEqual([a.category, a.signed, rest.length], ['institute', false, 0], 'an institute gets the institute agreement');
+  assert.deepEqual(a.rates.map((r) => [r.id, r.rate]), [['fee', 10], ['course', 20], ['recruitment', 15]]);
+  const ok = { name: 'Owner Sign', accept: true, category: a.category, docKey: a.docKey, rates: a.rateMark, phone: '03001112233', whatsapp: '03001112233' };
+  is(await api('Owner', 'POST', '/billing/agreement', { ...ok, accept: false }), 422, 'not accepted');
+  is(await api('Owner', 'POST', '/billing/agreement', { ...ok, name: '' }), 422, 'no name');
+  is(await api('Owner', 'POST', '/billing/agreement', { ...ok, docKey: 'auto:institute:v99' }), 409, 'other text');
+  is(await api('Owner', 'POST', '/billing/agreement', { ...ok, rates: 'fee=1' }), 409, 'other percentages');
   await model('User').updateOne({ _id: u.Owner._id }, { $unset: { phone: 1 } });
-  is(await api('Owner', 'POST', '/billing/agreement', { name: 'Owner Sign', accept: true, version: me.agreement.version, whatsapp: '03001112233' }), 422, 'no phone');
-  is(await api('Owner', 'POST', '/billing/agreement', { name: 'Owner Sign', accept: true, version: me.agreement.version, phone: '03001112233' }), 422, 'no WhatsApp');
+  is(await api('Owner', 'POST', '/billing/agreement', { ...ok, phone: '' }), 422, 'no phone');
+  is(await api('Owner', 'POST', '/billing/agreement', { ...ok, whatsapp: '' }), 422, 'no WhatsApp');
   is(await signAs('Owner'), 201, 'sign');
-  assert.equal((await data('Owner', 'GET', '/billing/me')).agreement.signed, true);
+  assert.equal((await data('Owner', 'GET', '/billing/me')).agreements[0].signed, true);
   const q = (await quote('Kid', 'fee', fee._id)).body.data;
   assert.deepEqual([q.direct, q.commission, q.sellerAmount, q.total, q.stage, q.yourCommission], [true, 0, 1000, 1000, 'seller', 0], 'the student pays only the fee');
   assert.equal(q.seller.account.accountNumber, bank.accountNumber, 'the institute account is shown at once');
@@ -230,7 +232,7 @@ test('unpaid statement: restricted, then suspended; a receipt pauses it; approva
   is(await quote('Owner', 'commission_statement', s._id), 409, 'already paid');
 });
 
-test('admin: extend, waive, adjust, refund credit, rate change needs a new signature, switching off clears holds', async () => {
+test('admin: extend, waive, adjust, refund credit, rate change needs a new signature', async () => {
   const s = await model('CommissionStatement').findOne({ account: u.Tutor._id });
   await model('CommissionStatement').updateOne({ _id: s._id }, { $set: { dueDate: later(-20) } });
   await billing.runBilling(); assert.equal(await hold('Tutor'), 'suspended');
@@ -252,16 +254,12 @@ test('admin: extend, waive, adjust, refund credit, rate change needs a new signa
   assert.deepEqual((await entries('Owner')).filter((e) => String(e.fee) === String(fee._id)).map((e) => e.amount), [90, -90]);
 
   await model('Setting').updateOne({ key: 'institution_fee_commission_percent' }, { $set: { value: 12 } });
-  assert.equal((await data('Owner', 'GET', '/billing/me')).agreement.signed, false, 'new rate, new signature');
+  assert.equal((await data('Owner', 'GET', '/billing/me')).agreements[0].signed, false, 'new rate, new signature');
   is(await signAs('Owner'), 201, 'sign again');
   assert.equal(await model('BillingAgreement').countDocuments({ user: u.Owner._id }), 2, 'old signature kept');
 
   const view = await data('CareerZ', 'GET', '/billing/admin');
   assert.equal(view.totals.PKR.collected, 1550);
-  await model('User').updateOne({ _id: u.Boss._id }, { $set: { billingHold: 'suspended' } });
-  is(await api('CareerZ', 'PUT', '/billing/admin/settings', { enabled: false }), 200, 'off');
-  assert.equal(await hold('Boss'), '');
-  assert.equal((await quote('Kid', 'fee', (await newFee(100))._id)).body.data.direct, false);
 });
 
 test('admin sees every contact and account detail, warns, and overdue reminders repeat', async () => {
@@ -278,7 +276,6 @@ test('admin sees every contact and account detail, warns, and overdue reminders 
   assert.equal((await data('CareerZ', 'GET', `/billing/admin/accounts/${u.Owner._id}`)).warnings.length, 1);
   is(await api('Owner', 'POST', '/messages', { to: String(u.CareerZ._id), text: 'I will pay today' }), 201, 'can reply');
 
-  await model('Setting').updateOne({ key: 'billing_settings' }, { $set: { 'value.enabled': true } });
   const s = await model('CommissionStatement').create({ number: 'CZB-R', account: u.Tutor._id, period: '2026-11', currency: 'PKR', base: 10, amount: 1, count: 1, dueDate: later(-1) });
   const marks = async () => (await model('CommissionStatement').findById(s._id)).noticed.length;
   await billing.runBilling(); await billing.runBilling(); assert.equal(await marks(), 1, 'once a period');

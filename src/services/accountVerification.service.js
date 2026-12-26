@@ -367,6 +367,8 @@ async function decide({ requestId, admin, action, reason = '', documents = [], m
   };
   const [title, body] = action === 'reinstate' ? ['Your account has been reinstated.', `Your ${label} account is active again.`] : messages[rule.to];
   await notifyUser(request.user, title, body);
+  // The agreement for this kind of account goes out with the approval.
+  if (rule.to === 'approved' && await require('./billing.service').isEnabled()) await require('./agreements.service').dispatch({ userId: request.user }).catch((e) => console.error('[AGREEMENTS]', e.message));
   require('../realtime/socket').emitToUser?.(request.user, 'dashboard:update', { reason: 'verification', status: rule.to });
   return request;
 }

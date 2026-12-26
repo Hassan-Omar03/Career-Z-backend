@@ -7,13 +7,13 @@ const CommissionEntry = require('../models/CommissionEntry');
 const CommissionStatement = require('../models/CommissionStatement');
 const BillingWarning = require('../models/BillingWarning');
 const AppError = require('../utils/AppError');
-const { commissionRate } = require('../utils/receiptCalc');
+const agreements = require('./agreements.service');
 const { assertPlatformFinance, isPlatformFinance } = require('../utils/platformFinance');
 const { notify, notifyAdmins } = require('./notification.service');
 
 // Monthly billing (no aggregator): the buyer pays the receiver directly, CareerZ counts each
-// confirmed transaction and bills its commission once a month. Off until the Super Admin turns it
-// on. Freelance, donations and sponsorships are not part of it.
+// confirmed transaction and bills its commission once a month. Always on (MONTHLY_BILLING=off on
+// the server is the only way back to the two-receipt flow). Freelance, donations and sponsorships are not part of it.
 
 const fail = (m, c = 422) => new AppError(m, c);
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
@@ -26,84 +26,44 @@ const REPEAT_OVERDUE_DAYS = 3;
 const DIRECT_KINDS = ['fee', 'course', 'tutoring', 'marketplace_order', 'agent_commission', 'recruitment_invoice'];
 // Here the payer is billed (they hired through an agent); everywhere else the receiver is.
 const PAYER_BILLED = ['agent_commission', 'recruitment_invoice'];
-const SELLING_ROLES = ['institution_owner', 'teacher', 'employer', 'marketplace_seller'];
 
-const RATE_KEYS = [
-  ['fee', 'fee_commission_percent', 'Institute fees'],
-  ['course', 'course_commission_percent', 'Course sales'],
-  ['tutoring', 'tutoring_commission_percent', 'Tuition fees'],
-  ['recruitment', 'recruitment_platform_fee_percent', 'Agent commission and recruitment invoices'],
-  ['marketplace', 'marketplace_commission_percent', 'Marketplace sales (a category may have its own rate)']
-];
-
-const DEFAULT_TEXT = `CareerZ commission agreement
-
-1. Payments for fees, courses, tuition, marketplace orders and agent services are sent directly to the account of the person or institution receiving them. CareerZ does not hold this money.
-2. CareerZ records every payment confirmed on the platform, including counter or cash payments you record, and charges the commission shown below on it.
-3. A statement is issued every month. It must be paid to CareerZ's account by its due date, with the receipt uploaded on CareerZ.
-4. When a payment is sent to you, you must confirm on CareerZ whether it arrived. Payments you do not answer are checked and decided by CareerZ.
-5. If a statement is not paid in time, CareerZ may first stop new business on your account (new courses, invoices, job posts and students) and then suspend the account until it is paid. Students keep access to their own records.
-6. Taking payments outside CareerZ to avoid commission, or recording false information, is a breach of this agreement. CareerZ may examine records, charge the unpaid commission and close the account.
-7. Refunds you make through CareerZ are credited against a later statement.
-8. Marketplace sellers deliver what was ordered and refund the buyer themselves when an order is cancelled, returned or a dispute is decided for the buyer. The commission is credited once the refund is confirmed.`;
-
-const DEFAULTS = { enabled: false, dueDays: 7, restrictAfterDays: 3, suspendAfterDays: 15, confirmDays: 5, countCash: true, version: 1, text: DEFAULT_TEXT };
+const DEFAULTS = { dueDays: 7, restrictAfterDays: 3, suspendAfterDays: 15, confirmDays: 5, countCash: true };
 
 async function settings() {
   const row = await Setting.findOne({ key: KEY }).lean();
-  return { ...DEFAULTS, ...(row?.value || {}) };
+  return { ...DEFAULTS, ...(row?.value || {}), enabled: process.env.MONTHLY_BILLING !== 'off' };
 }
 const isEnabled = async () => (await settings()).enabled === true;
 
-async function currentRates() {
-  const out = {};
-  for (const [id, key] of RATE_KEYS) out[id] = await commissionRate(key);
-  return out;
-}
-const rateList = (rates) => RATE_KEYS.map(([id, , label]) => ({ id, label, rate: rates?.[id] || 0 }));
-
-// Signed = the latest signature matches today's text version and today's rates.
-async function agreementState(userId, s = null) {
-  const cfg = s || await settings();
-  const [last, rates] = await Promise.all([BillingAgreement.findOne({ user: userId }).sort({ createdAt: -1 }).lean(), currentRates()]);
-  const signed = Boolean(last && last.version === cfg.version && RATE_KEYS.every(([id]) => (last.rates?.[id] || 0) === rates[id]));
-  return { signed, last, rates, version: cfg.version, text: cfg.text };
-}
-
-async function sign(user, { name, accept, version, phone, whatsapp }, ip = '') {
+async function sign(user, { category, docKey, rates, name, accept, phone, whatsapp }, ip = '') {
   const cfg = await settings();
   if (!cfg.enabled) throw fail('Monthly billing is not switched on.', 409);
   if (accept !== true) throw fail('Tick the box to accept the agreement.');
-  const signedName = String(name || '').trim();
-  if (signedName.length < 3 || signedName.length > 120) throw fail('Type your full name as your signature.');
-  if (Number(version) !== cfg.version) throw fail('The agreement changed. Reload and read it again.', 409);
   // CareerZ confirms payments by hand, so it must be able to call or WhatsApp every account.
   const callOn = String(phone || user.phone || '').trim();
   const chatOn = String(whatsapp || user.whatsapp || '').trim();
   if (!PHONE.test(callOn)) throw fail('Enter your phone number.');
   if (!PHONE.test(chatOn)) throw fail('Enter your WhatsApp number.');
+  const signed = await agreements.sign(user, { category, docKey, rates, name }, { dueDays: cfg.dueDays, restrictAfterDays: cfg.restrictAfterDays, suspendAfterDays: cfg.suspendAfterDays }, ip);
   await User.updateOne({ _id: user._id }, { $set: { phone: callOn, whatsapp: chatOn } });
-  const state = await agreementState(user._id, cfg);
-  if (state.signed) return state.last;
-  return BillingAgreement.create({ user: user._id, version: cfg.version, rates: state.rates, terms: { dueDays: cfg.dueDays, restrictAfterDays: cfg.restrictAfterDays, suspendAfterDays: cfg.suspendAfterDays }, text: cfg.text, signedName, ip: String(ip).slice(0, 60) });
+  return signed;
 }
 
 // Stops a payment (or a counter record) until the billed account has signed, and stops new course
 // or tuition sales by a suspended account. Fee payments stay open so students are not punished.
-async function assertCanTransact({ kind, billedUser, actingUser }) {
-  const cfg = await settings();
+async function assertCanTransact({ kind, billedUser, actingUser, institution = null }) {
   const account = await User.findById(billedUser).select('fullName billingHold');
   if (!account) throw fail('The account for this payment no longer exists.', 409);
   const own = String(billedUser) === String(actingUser);
-  if (!(await agreementState(billedUser, cfg)).signed) {
+  if (!(await agreements.stateFor(billedUser, agreements.categoryFor(kind, { institution }))).signed) {
     if (own) throw fail('Sign the CareerZ commission agreement first. It is in your Wallet, under CareerZ commission.', 403);
     throw fail(`${account.fullName} has not signed the CareerZ agreement yet, so this payment cannot be taken. They have been told.`, 409);
   }
   if (['course', 'tutoring', 'marketplace_order'].includes(kind) && account.billingHold === 'suspended') throw fail(`${account.fullName} cannot take new payments at the moment.`, 409);
 }
 // Called when a buyer is turned away, so the receiver finds out.
-async function remindToSign(userId) {
-  if ((await agreementState(userId)).signed) return;
+async function remindToSign(userId, category) {
+  if ((await agreements.stateFor(userId, category)).signed) return;
   await notify(userId, { title: 'Sign the CareerZ agreement to receive payments', body: 'Someone tried to pay you. Open Wallet, then CareerZ commission, and sign the agreement.', link: '/dashboard?tab=wallet' }, { email: true }).catch(() => {});
 }
 
@@ -160,7 +120,7 @@ async function recordCounterPayment(fee, institution, actor, { paidVia, referenc
     fresh.verifyCode = fresh.verifyCode || crypto.randomBytes(10).toString('hex');
     await fresh.save({ session });
     if (cfg.countCash) {
-      const rate = await commissionRate('fee_commission_percent', session, { amount: owed, institution: institution._id, country: institution.country });
+      const rate = await agreements.rateFor({ user: institution.owner, kind: 'fee', rateKey: 'fee_commission_percent', session, context: { amount: owed, institution: institution._id, country: institution.country } });
       await addEntry({ account: institution.owner, kind: 'counter_fee', title: `${fresh.title} (received at the institute, ${via}, ${ref})`, fee: fresh._id, base: owed, rate, amount: round2((owed * rate) / 100), currency: fresh.currency || 'PKR', key: `counter:${fresh._id}:${fresh.paymentHistory.length}` }, session);
     }
     saved = fresh;
@@ -261,6 +221,7 @@ async function escalateUnanswered(now, cfg) {
 async function runBilling({ now = new Date() } = {}) {
   const cfg = await settings();
   if (!cfg.enabled) return;
+  await agreements.dispatch();
   await generateStatements({ now });
   await sendReminders(now);
   await escalateUnanswered(now, cfg);
@@ -274,23 +235,22 @@ async function runBilling({ now = new Date() } = {}) {
 // ---------------------------------------------------------------- screens
 async function mine(user) {
   const cfg = await settings();
-  const roles = user.roles || [];
-  const [state, unbilled, statements] = await Promise.all([
-    agreementState(user._id, cfg),
+  const [docs, unbilled, statements] = await Promise.all([
+    cfg.enabled ? agreements.agreementsOf(user) : [],
     CommissionEntry.find({ account: user._id, statement: null }).sort({ createdAt: -1 }).limit(200).lean(),
     CommissionStatement.find({ account: user._id }).sort({ createdAt: -1 }).limit(60).lean()
   ]);
-  const applies = statements.length > 0 || unbilled.length > 0 || roles.some((r) => SELLING_ROLES.includes(r))
-    || Boolean(await require('../models/Product').exists({ seller: user._id, status: { $ne: 'removed' } }));
+  const applies = statements.length > 0 || unbilled.length > 0 || docs.length > 0;
   const open = await require('../models/ManualPayment').find({ openKey: { $in: statements.map((s) => `commission_statement:${s._id}`) } }).select('statement').lean();
   const checking = new Set(open.map((p) => String(p.statement)));
   const totals = {};
   unbilled.forEach((l) => { totals[l.currency] = round2((totals[l.currency] || 0) + l.amount); });
-  const contact = await User.findById(user._id).select('phone whatsapp');
+  const contact = await User.findById(user._id).select('fullName phone whatsapp');
   return {
-    enabled: cfg.enabled, applies, contact: { phone: contact?.phone || '', whatsapp: contact?.whatsapp || '' },
+    enabled: cfg.enabled, applies, contact: { name: contact?.fullName || '', phone: contact?.phone || '', whatsapp: contact?.whatsapp || '' },
     hold: cfg.enabled ? (await User.findById(user._id).select('billingHold'))?.billingHold || '' : '',
-    agreement: { signed: state.signed, signedAt: state.signed ? state.last.signedAt : null, signedName: state.signed ? state.last.signedName : '', version: state.version, text: state.text, rates: rateList(state.rates), dueDays: cfg.dueDays, restrictAfterDays: cfg.restrictAfterDays, suspendAfterDays: cfg.suspendAfterDays },
+    agreements: docs.map((a) => ({ ...a, rateMark: agreements.rateMark(a.rates) })),
+    terms: { dueDays: cfg.dueDays, restrictAfterDays: cfg.restrictAfterDays, suspendAfterDays: cfg.suspendAfterDays },
     unbilled: { totals, lines: unbilled },
     statements: statements.map((s) => ({ ...s, checking: checking.has(String(s._id)) }))
   };
@@ -305,12 +265,13 @@ async function statementDetail(user, id) {
 
 async function adminOverview(admin) {
   await assertPlatformFinance(admin);
-  const [cfg, statements, unbilled, agreements, rates] = await Promise.all([
+  const [cfg, statements, unbilled, signed, categories, custom] = await Promise.all([
     settings(),
     CommissionStatement.find({}).populate('account', 'fullName email phone whatsapp billingHold').sort({ createdAt: -1 }).limit(300).lean(),
     CommissionEntry.aggregate([{ $match: { statement: null } }, { $group: { _id: '$currency', total: { $sum: '$amount' }, count: { $sum: 1 } } }]),
     BillingAgreement.find({}).populate('user', 'fullName email').sort({ createdAt: -1 }).limit(300).select('-text').lean(),
-    currentRates()
+    agreements.categoryList(),
+    agreements.customList()
   ]);
   const totals = {};
   statements.forEach((s) => {
@@ -319,7 +280,7 @@ async function adminOverview(admin) {
     if (s.status === 'paid') t.collected = round2(t.collected + s.amount);
     if (s.status === 'unpaid') t.outstanding = round2(t.outstanding + s.amount);
   });
-  return { settings: cfg, rates: rateList(rates), totals, unbilled: unbilled.map((u) => ({ currency: u._id, total: round2(u.total), count: u.count })), statements, agreements };
+  return { settings: cfg, totals, unbilled: unbilled.map((u) => ({ currency: u._id, total: round2(u.total), count: u.count })), statements, agreements: signed, categories, custom };
 }
 
 async function saveSettings(admin, body = {}) {
@@ -335,22 +296,9 @@ async function saveSettings(admin, body = {}) {
   days('dueDays', 1, 60); days('restrictAfterDays', 1, 60); days('suspendAfterDays', 2, 120); days('confirmDays', 1, 30);
   if (next.suspendAfterDays <= next.restrictAfterDays) throw fail('Suspension must come later than the restriction.');
   if (body.countCash !== undefined) next.countCash = body.countCash === true;
-  if (body.enabled !== undefined) next.enabled = body.enabled === true;
-  if (body.text !== undefined) {
-    const text = String(body.text).replace(/\r\n/g, '\n').trim();
-    if (text.length < 100 || text.length > 20000) throw fail('The agreement text must be 100 to 20,000 characters.');
-    if (text !== before.text) { next.text = text; next.version = before.version + 1; }
-  }
-  if (next.enabled && !before.enabled && !(await require('./manualPayment.service').platformAccount()).accountTitle) throw fail('Save the CareerZ payment account first: bills are paid into it.', 409);
+  delete next.enabled;
   await Setting.findOneAndUpdate({ key: KEY }, { key: KEY, value: next }, { upsert: true });
-  if (!next.enabled) await User.updateMany({ billingHold: { $in: ['restricted', 'suspended'] } }, { $set: { billingHold: '' } });
-  // Everyone who receives money is asked to sign when billing starts or the text changes.
-  if (next.enabled && (!before.enabled || next.version !== before.version)) {
-    const listed = await require('../models/Product').find({ status: { $ne: 'removed' } }).distinct('seller');
-    const people = await User.find({ status: 'active', $or: [{ roles: { $in: SELLING_ROLES } }, { _id: { $in: listed } }] }).distinct('_id');
-    for (const id of people) await notify(id, { title: 'Please sign the CareerZ commission agreement', body: 'Open Wallet, then CareerZ commission. Payments involving your account work after you sign.', link: '/dashboard?tab=wallet' }).catch(() => {});
-  }
-  return next;
+  return settings();
 }
 
 async function changeStatement(admin, id, { action, note, days }) {
@@ -385,9 +333,9 @@ async function accountDetail(admin, id) {
   const account = await User.findById(id).select('fullName email phone whatsapp roles status billingHold country city createdAt +payoutAccount').lean();
   if (!account) throw fail('Account not found.', 404);
   const ManualPayment = require('../models/ManualPayment');
-  const [institutions, agreement, statements, unbilled, warnings, payments] = await Promise.all([
+  const [institutions, signatures, statements, unbilled, warnings, payments] = await Promise.all([
     require('../models/Institution').find({ owner: id }).select('name city country contactEmail contactPhone address').lean(),
-    BillingAgreement.findOne({ user: id }).sort({ createdAt: -1 }).select('-text').lean(),
+    BillingAgreement.find({ user: id }).sort({ createdAt: -1 }).select('-text').lean(),
     CommissionStatement.find({ account: id }).sort({ createdAt: -1 }).limit(60).lean(),
     CommissionEntry.find({ account: id, statement: null }).lean(),
     BillingWarning.find({ account: id }).populate('by', 'fullName').sort({ createdAt: -1 }).limit(50).lean(),
@@ -398,7 +346,7 @@ async function accountDetail(admin, id) {
   statements.filter((s) => s.status === 'unpaid').forEach((s) => add(s.currency, s.amount));
   const notBilled = {};
   unbilled.forEach((l) => { notBilled[l.currency] = round2((notBilled[l.currency] || 0) + l.amount); });
-  return { account, institutions, agreement, statements, owed, notBilled, warnings, payments };
+  return { account, institutions, signatures, agreements: await agreements.agreementsOf(account), statements, owed, notBilled, warnings, payments };
 }
 
 // A warning reaches the account three ways: notification, email and a CareerZ message.
@@ -411,7 +359,8 @@ async function warn(admin, id, { message }) {
   const text = String(message || '').trim().slice(0, 1500);
   if (text.length < 10) throw fail('Write the warning (at least 10 characters).');
   const row = await BillingWarning.create({ account: account._id, by: admin._id, text });
-  await require('../models/Message').create({ from: admin._id, to: account._id, text: `Warning from CareerZ: ${text}` });
+  // Private: only this account and the admin who wrote it can open the message.
+  await agreements.postMessage(admin._id, account._id, `Warning from CareerZ: ${text}`);
   await notify(account._id, { title: 'Warning from CareerZ', body: text, link: '/dashboard?tab=messages', sentBy: admin._id }, { email: true }).catch(() => {});
   return row;
 }
@@ -428,4 +377,11 @@ async function adjust(admin, { email, amount, note, currency }) {
   return CommissionEntry.create({ account: account._id, kind: 'adjustment', title: `Adjustment: ${text}`, amount: value, currency: require('../utils/walletInput').normalizeCurrency(currency || 'PKR'), note: `by ${admin.email}`, key: `adj:${crypto.randomUUID()}` });
 }
 
-module.exports = { DIRECT_KINDS, PAYER_BILLED, settings, isEnabled, agreementState, sign, assertCanTransact, remindToSign, entryForPayment, reverseForFee, reverseForOrder, recordCounterPayment, generateStatements, refreshHold, runBilling, mine, statementDetail, adminOverview, saveSettings, changeStatement, adjust, accountDetail, warn };
+// The signed document itself, for its owner or CareerZ finance.
+async function signedDocument(user, id) {
+  const row = mongoose.isValidObjectId(id) ? await BillingAgreement.findById(id).populate('user', 'fullName email').lean() : null;
+  if (!row || (String(row.user?._id) !== String(user._id) && !(await isPlatformFinance(user)))) throw fail('Agreement not found.', 404);
+  return row;
+}
+
+module.exports = { DIRECT_KINDS, PAYER_BILLED, signedDocument, settings, isEnabled, sign, assertCanTransact, remindToSign, entryForPayment, reverseForFee, reverseForOrder, recordCounterPayment, generateStatements, refreshHold, runBilling, mine, statementDetail, adminOverview, saveSettings, changeStatement, adjust, accountDetail, warn };

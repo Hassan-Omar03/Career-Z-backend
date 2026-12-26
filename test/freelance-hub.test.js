@@ -7,6 +7,7 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 
 // The whole Freelancer Hub through the real API, including the bank-transfer check and the wallet.
 process.env.NODE_ENV = 'test';
+process.env.MONTHLY_BILLING = 'off'; // the two-receipt flow
 const notifications = require('../src/services/notification.service');
 mock.method(notifications, 'notify', async () => {});
 mock.method(notifications, 'notifyAdmins', async () => {});
