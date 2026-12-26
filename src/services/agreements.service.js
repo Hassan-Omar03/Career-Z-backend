@@ -255,11 +255,24 @@ async function saveTemplate(admin, category, body = {}) {
   await Setting.findOneAndUpdate({ key: KEY }, { $set: { [`value.${category}`]: next } }, { upsert: true });
   return next;
 }
-async function findAccount(admin, email) {
+// Everyone who can be sent an agreement, with what they have signed.
+async function people(admin, { q = '', role = '', page = 1 } = {}) {
   assertSuper(admin);
-  const user = await User.findOne({ email: String(email || '').trim().toLowerCase() }).select('fullName email roles').lean();
-  if (!user) throw fail('No account with that email.', 404);
-  return { user, agreements: await agreementsOf(user) };
+  const filter = { roles: { $nin: ['super_admin', 'admin', 'platform_staff'] }, status: { $in: ['active', 'suspended'] } };
+  if (role) filter.$and = [{ roles: String(role) }];
+  const text = String(q).trim().slice(0, 100);
+  if (text) { const rx = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); filter.$or = [{ fullName: rx }, { email: rx }, { phone: rx }]; }
+  const limit = 20, at = Math.max(1, Number(page) || 1);
+  const [rows, total] = await Promise.all([User.find(filter).select('fullName email phone roles').sort({ createdAt: -1 }).skip((at - 1) * limit).limit(limit).lean(), User.countDocuments(filter)]);
+  const users = await Promise.all(rows.map(async (u) => ({ ...u, agreements: (await agreementsOf(u)).map(({ category, label, title, signed, custom }) => ({ category, label, title, signed, custom })) })));
+  return { users, total, page: at, pages: Math.ceil(total / limit) || 1 };
+}
+// What the "send custom agreement" form starts from.
+async function customForm(admin, id) {
+  assertSuper(admin);
+  const user = mongoose.isValidObjectId(id) ? await User.findById(id).select('fullName email roles').lean() : null;
+  if (!user) throw fail('Account not found.', 404);
+  return { user, agreements: await agreementsOf(user), categories: await categoryList() };
 }
 async function sendCustom(admin, body = {}) {
   assertSuper(admin);
@@ -285,4 +298,4 @@ async function withdrawCustom(admin, id) {
 }
 const customList = () => CustomAgreement.find({ active: true }).populate('user', 'fullName email').sort({ createdAt: -1 }).limit(300).select('-text').lean();
 
-module.exports = { CATEGORIES, postMessage, categoryFor, categoriesOf, rateFor, manualRate, stateFor, agreementsOf, rateMark, sign, dispatch, categoryList, saveTemplate, findAccount, sendCustom, withdrawCustom, customList };
+module.exports = { CATEGORIES, postMessage, categoryFor, categoriesOf, rateFor, manualRate, stateFor, agreementsOf, rateMark, sign, dispatch, categoryList, saveTemplate, people, customForm, sendCustom, withdrawCustom, customList };

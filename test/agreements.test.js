@@ -141,8 +141,15 @@ test('manual percentage of a category: shown, needs a new signature, and really 
 });
 
 test('custom agreement replaces the automatic one for that person only, until withdrawn', async () => {
-  is(await api('FinanceStaff', 'GET', '/billing/admin/find-account?email=owner@bill.test'), 403, 'finance staff');
-  const found = await data('CareerZ', 'GET', '/billing/admin/find-account?email=OWNER@bill.test');
+  is(await api('FinanceStaff', 'GET', '/billing/admin/people'), 403, 'finance staff');
+  is(await api('Owner', 'GET', '/billing/admin/people'), 403, 'users');
+  const all = await data('CareerZ', 'GET', '/billing/admin/people');
+  assert.equal(all.total, await model('User').countDocuments({ roles: { $nin: ['super_admin', 'platform_staff'] } }), 'everybody but CareerZ itself');
+  assert.deepEqual((await data('CareerZ', 'GET', '/billing/admin/people?role=donor')).users.map((x) => x.fullName), ['Giver']);
+  assert.equal((await data('CareerZ', 'GET', '/billing/admin/people?q=(')).total, 0, 'odd search text');
+  const [listed] = (await data('CareerZ', 'GET', '/billing/admin/people?q=OWNER')).users;
+  assert.deepEqual(listed.agreements.map((x) => [x.category, x.signed]), [['institute', true]]);
+  const found = await data('CareerZ', 'GET', `/billing/admin/people/${listed._id}`);
   assert.equal(found.agreements[0].category, 'institute', 'category detected');
   const text = 'A special agreement between CareerZ and this school, written by the admin for them only.';
   const body = { user: found.user._id, category: 'institute', title: 'Special Agreement', text, rates: { fee: 2 } };

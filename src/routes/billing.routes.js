@@ -12,7 +12,8 @@ router.get('/me', asyncHandler(async (req, res) => ok(res, await billing.mine(re
 router.post('/agreement', asyncHandler(async (req, res) => created(res, await billing.sign(req.user, req.body, req.ip), 'Agreement signed.')));
 router.get('/agreements/:id', asyncHandler(async (req, res) => ok(res, await billing.signedDocument(req.user, req.params.id))));
 router.put('/admin/templates/:category', asyncHandler(async (req, res) => { const saved = await agreements.saveTemplate(req.user, req.params.category, req.body); ok(res, saved, 'Agreement saved.'); agreements.dispatch().catch((e) => console.error('[AGREEMENTS]', e.message)); }));
-router.get('/admin/find-account', asyncHandler(async (req, res) => ok(res, await agreements.findAccount(req.user, req.query.email))));
+router.get('/admin/people', asyncHandler(async (req, res) => ok(res, await agreements.people(req.user, req.query))));
+router.get('/admin/people/:id', asyncHandler(async (req, res) => ok(res, await agreements.customForm(req.user, req.params.id))));
 router.post('/admin/custom-agreements', asyncHandler(async (req, res) => created(res, await agreements.sendCustom(req.user, req.body), 'Agreement sent.')));
 router.delete('/admin/custom-agreements/:id', asyncHandler(async (req, res) => ok(res, await agreements.withdrawCustom(req.user, req.params.id), 'Withdrawn. The automatic agreement applies again.')));
 router.get('/statements/:id', asyncHandler(async (req, res) => ok(res, await billing.statementDetail(req.user, req.params.id))));
