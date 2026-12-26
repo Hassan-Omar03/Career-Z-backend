@@ -22,6 +22,11 @@ const userSchema = new mongoose.Schema(
     emailVerified: { type: Boolean, default: false },
     phoneVerified: { type: Boolean, default: false },
 
+
+    // Required when signing the billing agreement, so CareerZ can reach the account.
+    whatsapp: { type: String, trim: true, default: '' },
+    // Monthly billing: set while a CareerZ statement is overdue (services/billing.service.js).
+    billingHold: { type: String, enum: ['', 'restricted', 'suspended'], default: '' },
     status: { type: String, enum: ['active', 'suspended', 'disabled', 'deleted'], default: 'active' },
     deletedAt: { type: Date, default: null },
 

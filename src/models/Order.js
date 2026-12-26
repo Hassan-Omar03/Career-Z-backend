@@ -44,6 +44,9 @@ const orderSchema = new mongoose.Schema(
     cancellationReason: { type: String, default: '' },
     refundRequested: { type: Boolean, default: false },
     refundReason: { type: String, default: '' },
+    // Monthly billing: the buyer paid the seller's own account. The escrow states below still track
+    // the order (delivery, dispute, refund) but CareerZ holds no money and owes no wallet balance.
+    direct: { type: Boolean, default: false },
     // Master 16B escrow: CareerZ holds the buyer's payment until delivery is confirmed.
     escrow: {
       status: { type: String, enum: ['', 'held', 'disputed', 'released', 'refund_due', 'refunded'], default: '' },

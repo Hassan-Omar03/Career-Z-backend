@@ -54,7 +54,7 @@ async function issueForManualPayment(mp, session) {
   let gross = round2(Number(mp.commission || 0) + Number(mp.sellerAmount || 0));
   let commission = recipient ? round2(mp.commission) : 0;
   let net = recipient ? round2(mp.sellerAmount) : gross;
-  if (mp.kind === 'marketplace_order' && mp.order) {
+  if (mp.kind === 'marketplace_order' && mp.order && !mp.direct) {
     const order = await require('../models/Order').findById(mp.order).select('seller totalPrice').populate('seller', 'fullName').session(session);
     if (order) { gross = round2(mp.price); net = round2(order.totalPrice); commission = round2(gross - net); recipient = order.seller?._id || null; recipientName = order.seller?.fullName || 'Seller'; }
   }

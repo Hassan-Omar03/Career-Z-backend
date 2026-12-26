@@ -28,20 +28,27 @@ const isDigital = (product) => Boolean(product?.digital?.file);
 const step = (o, status, note, by = null) => { o.timeline = [...(o.timeline || []), { status, at: new Date(), by, note }].slice(-40); };
 
 // Called when CareerZ approves the buyer's receipt (inside the payment approval).
-async function hold(orderId, paidTotal, session) {
+async function hold(orderId, paidTotal, session, { direct = false } = {}) {
   const order = await Order.findById(orderId).populate('product', 'title digital').session(session);
   if (!order || order.paymentStatus !== 'pending') throw fail('This order is no longer waiting for payment.', 409);
   const digital = isDigital(order.product);
   order.paymentStatus = 'paid';
-  order.escrow = { status: 'held', amount: order.totalPrice, fee: Math.max(0, Math.round((paidTotal - order.totalPrice) * 100) / 100), heldAt: new Date() };
+  order.direct = direct;
+  order.escrow = { status: 'held', amount: order.totalPrice, fee: direct ? 0 : Math.max(0, Math.round((paidTotal - order.totalPrice) * 100) / 100), heldAt: new Date() };
   if (!digital) order.deliveryCode = String(crypto.randomInt(100000, 999999));
-  order.timeline = [...(order.timeline || []), { status: 'paid', at: new Date(), note: 'Payment confirmed; CareerZ holds it until delivery' }].slice(-40);
+  order.timeline = [...(order.timeline || []), { status: 'paid', at: new Date(), note: direct ? 'The seller confirmed the payment arrived' : 'Payment confirmed; CareerZ holds it until delivery' }].slice(-40);
   await order.save({ session });
   return order;
 }
 // After the approval commits: tell both sides.
 async function tellPaid(order) {
   const title = order.product?.title || 'your item';
+  if (order.direct) {
+    const code = isDigital(order.product) ? '' : ` Your delivery code is ${order.deliveryCode}`;
+    await notify(order.buyer, { title: `Payment confirmed: ${title}.${code}`, body: isDigital(order.product) ? 'Your file is ready in My Orders.' : 'Give this code to the seller only when you have the item in your hands.', link: ORDERS_LINK, category: 'marketplace' }, { email: true }).catch(() => {});
+    await notify(order.seller, { title: `Paid order ${ref(order)}: ${title}`, body: `You received ${order.currency} ${order.totalPrice}. ${isDigital(order.product) ? 'The buyer can open the file now.' : 'Send the item and enter the buyer\'s delivery code when you hand it over.'}`, link: '/dashboard?ws=marketplace_seller&tab=orders', category: 'marketplace' }).catch(() => {});
+    return;
+  }
   if (isDigital(order.product)) {
     await notify(order.buyer, { title: `Payment confirmed: ${title}`, body: 'Your file is ready in My Orders. CareerZ holds the payment until you confirm it is what you bought.', link: ORDERS_LINK, category: 'marketplace' }, { email: true }).catch(() => {});
   } else {
@@ -59,7 +66,9 @@ async function release(order, by) {
   order.status = 'completed';
   order.timeline = [...(order.timeline || []), { status: 'completed', at: new Date(), note: { buyer: 'Buyer confirmed receipt', otp: 'Delivered with the buyer\'s code', auto: 'No problem reported in time', admin: 'CareerZ decided the dispute' }[by] || '' }].slice(-40);
   await order.save();
-  await notify(order.seller, { title: `Payment released: ${order.currency} ${order.totalPrice} (order ${ref(order)})`, body: 'It is now in your available balance; withdraw it from Withdrawals.', category: 'marketplace' }).catch(() => {});
+  await notify(order.seller, order.direct
+    ? { title: `Order completed (order ${ref(order)})`, body: 'The buyer has their item. Nothing more to do.', category: 'marketplace' }
+    : { title: `Payment released: ${order.currency} ${order.totalPrice} (order ${ref(order)})`, body: 'It is now in your available balance; withdraw it from Withdrawals.', category: 'marketplace' }).catch(() => {});
   return order;
 }
 
@@ -113,14 +122,52 @@ async function deliverWithCode(user, id, code) {
   return release(o, 'otp');
 }
 
+// Who sends money back: the seller when they were paid directly, otherwise CareerZ.
+async function tellRefundDue(order, why) {
+  const amount = `${order.currency} ${order.totalPrice + (order.escrow?.fee || 0)}`;
+  if (order.direct) await notify(order.seller, { title: `Refund the buyer: order ${ref(order)}`, body: `${why} Send ${amount} to the buyer, then enter the transaction ID on the order.`, link: '/dashboard?ws=marketplace_seller&tab=orders', category: 'marketplace' }, { email: true }).catch(() => {});
+  await notifyAdmins({ title: `Refund due: order ${ref(order)}`, body: `${why} ${order.direct ? `The seller must send ${amount} to the buyer.` : `Refund ${amount} to the buyer.`}` }).catch(() => {});
+}
+
+async function finishRefund(o, note, by) {
+  Object.assign(o.escrow, { status: 'refunded', refundedAt: new Date() });
+  step(o, 'refunded', note, by);
+  o.status = 'refunded';
+  o.paymentStatus = 'refunded';
+  await o.save();
+  if (o.direct) await require('./billing.service').reverseForOrder(o);
+  return o;
+}
+
+// Direct orders: the seller records the refund they sent, the buyer confirms it arrived.
+async function refundSent(user, id, { reference } = {}) {
+  const o = await sellerOrder(user, id);
+  if (!o.direct || o.escrow?.status !== 'refund_due') throw fail('No refund is due from you on this order.', 409);
+  const r = String(reference || '').trim().slice(0, 80);
+  if (r.length < 4) throw fail('Enter the transaction ID of the refund you sent.');
+  o.escrow.refundRef = r;
+  step(o, 'refund_sent', `Seller says the refund was sent, transaction ${r}`, user._id);
+  await o.save();
+  await notify(o.buyer, { title: `Refund sent by the seller (order ${ref(o)})`, body: `Transaction ${r}. Check your account and press "Refund received" on the order.`, link: ORDERS_LINK, category: 'marketplace' }, { email: true }).catch(() => {});
+  return o;
+}
+async function refundReceived(user, id) {
+  const o = await buyerOrder(user, id);
+  if (!o.direct || o.escrow?.status !== 'refund_due') throw fail('No refund is waiting on this order.', 409);
+  await finishRefund(o, 'The buyer confirmed the refund arrived', user._id);
+  await notify(o.seller, { title: `Refund confirmed (order ${ref(o)})`, body: 'The buyer received it. The commission on this order is credited back to you.', category: 'marketplace' }).catch(() => {});
+  return o;
+}
+
 // Seller status changes on an escrow order (used by the order status endpoint).
 async function onSellerStatus(order, status) {
+  if (status === 'cancelled' && await require('../models/ManualPayment').exists({ openKey: `marketplace_order:${order._id}`, direct: true })) throw fail('The buyer says they paid you. Confirm in your wallet whether the money arrived before cancelling.', 409);
   if (!order.escrow?.status) return;
   if (['completed', 'refunded'].includes(status)) throw fail(status === 'completed' ? 'The order completes itself when the payment is released (buyer confirms, delivery code, or after 7 days).' : 'Refunds of a paid order are made by CareerZ.', 403);
   if (status === 'delivered' && !order.deliveredAt) { order.deliveredAt = new Date(); order.deliveredVia = 'seller'; }
   if (status === 'cancelled' && ['held', 'disputed'].includes(order.escrow.status)) {
     order.escrow.status = 'refund_due';
-    await notifyAdmins({ title: `Refund due: order ${ref(order)}`, body: `The seller cancelled a paid order. Refund ${order.currency} ${order.totalPrice + (order.escrow.fee || 0)} to the buyer.` }).catch(() => {});
+    await tellRefundDue(order, 'The seller cancelled a paid order.');
   }
 }
 
@@ -136,7 +183,7 @@ async function storeEvidence(file, owner) {
 
 async function openDispute(user, id, { reason, note, file } = {}) {
   const o = await buyerOrder(user, id);
-  if (o.escrow?.status !== 'held') throw fail(o.escrow?.status === 'disputed' ? 'A dispute is already open.' : 'You can open a dispute only while CareerZ is holding the payment.', 409);
+  if (o.escrow?.status !== 'held') throw fail(o.escrow?.status === 'disputed' ? 'A dispute is already open.' : 'You can open a dispute only on a paid order that is not completed yet.', 409);
   const text = String(reason || '').trim().slice(0, 1500);
   if (text.length < 15) throw fail('Explain what is wrong (not received, damaged, not as described…).');
   o.escrow.status = 'disputed';
@@ -183,8 +230,9 @@ async function decideDispute(admin, id, { decision, note }) {
   Object.assign(o.dispute, { open: false, decision, decidedBy: admin._id, decidedAt: new Date(), note: text });
   step(o, 'dispute', `CareerZ decided: ${decision === 'release' ? 'pay the seller' : 'refund the buyer'}. ${text}`.slice(0, 300), admin._id);
   if (decision === 'release') { o.escrow.status = 'held'; await o.save(); await release(o, 'admin'); }
-  else { o.escrow.status = 'refund_due'; await o.save(); }
-  const msg = decision === 'release' ? 'CareerZ released the payment to the seller.' : `CareerZ will refund ${o.currency} ${o.totalPrice + (o.escrow.fee || 0)} to the buyer.`;
+  else { o.escrow.status = 'refund_due'; await o.save(); if (o.direct) await tellRefundDue(o, 'CareerZ decided the dispute for the buyer.'); }
+  const amount = `${o.currency} ${o.totalPrice + (o.escrow.fee || 0)}`;
+  const msg = decision === 'release' ? (o.direct ? 'CareerZ decided for the seller.' : 'CareerZ released the payment to the seller.') : o.direct ? `The seller must refund ${amount} to the buyer.` : `CareerZ will refund ${amount} to the buyer.`;
   for (const id2 of [o.buyer, o.seller]) await notify(id2, { title: `Dispute decided: order ${ref(o)}`, body: `${msg} ${text}`, category: 'marketplace' }, { email: true }).catch(() => {});
   return o;
 }
@@ -196,20 +244,18 @@ async function markRefunded(admin, id, { reference }) {
   if (o?.escrow?.status !== 'refund_due') throw fail('No refund is due on this order.', 409);
   const r = String(reference || '').trim().slice(0, 80);
   if (r.length < 4) throw fail('Enter the transaction ID of the refund transfer.');
-  Object.assign(o.escrow, { status: 'refunded', refundedAt: new Date(), refundRef: r });
-  step(o, 'refunded', `Refund sent to the buyer, transaction ${r}`, admin._id);
-  o.status = 'refunded';
-  o.paymentStatus = 'refunded';
-  await o.save();
+  o.escrow.refundRef = r;
+  await finishRefund(o, `Refund sent to the buyer, transaction ${r}`, admin._id);
   await notify(o.buyer, { title: `Refund sent: ${o.currency} ${o.totalPrice + (o.escrow.fee || 0)} (order ${ref(o)})`, body: `Transaction ${r}.`, category: 'marketplace' }, { email: true }).catch(() => {});
   return o;
 }
 
 async function adminEscrow() {
   await autoRelease();
-  const rows = await Order.find({ 'escrow.status': { $in: ['held', 'disputed', 'refund_due'] } }).populate('product', 'title').populate('buyer', 'fullName email phone').populate('seller', 'fullName email phone').sort({ updatedAt: -1 }).limit(200).lean();
+  const open = { $or: [{ 'escrow.status': { $in: ['disputed', 'refund_due'] } }, { 'escrow.status': 'held', direct: { $ne: true } }] };
+  const rows = await Order.find(open).populate('product', 'title').populate('buyer', 'fullName email phone').populate('seller', 'fullName email phone').sort({ updatedAt: -1 }).limit(200).lean();
   // Totals come from every open order and are kept apart by currency (PKR and USD never added together).
-  const sums = await Order.aggregate([{ $match: { 'escrow.status': { $in: ['held', 'disputed', 'refund_due'] } } }, { $group: { _id: { status: '$escrow.status', currency: { $ifNull: ['$currency', 'PKR'] } }, amount: { $sum: '$totalPrice' }, orders: { $sum: 1 } } }]);
+  const sums = await Order.aggregate([{ $match: open }, { $group: { _id: { status: '$escrow.status', currency: { $ifNull: ['$currency', 'PKR'] } }, amount: { $sum: '$totalPrice' }, orders: { $sum: 1 } } }]);
   const totals = {};
   const counts = {};
   for (const s of sums) { (totals[s._id.status] = totals[s._id.status] || {})[s._id.currency] = s.amount; counts[s._id.status] = (counts[s._id.status] || 0) + s.orders; }
@@ -315,5 +361,5 @@ async function sellerTrust(sellerId) {
 
 module.exports = {
   AUTO_RELEASE_DAYS, DIGITAL_RELEASE_DAYS, isDigital, hold, tellPaid, release, autoRelease, confirmReceived, deliverWithCode, onSellerStatus,
-  openDispute, addEvidence, evidenceFile, decideDispute, markRefunded, adminEscrow, storeDigitalFile, previewFile, purchasedFile, sellerTrust
+  openDispute, addEvidence, tellRefundDue, refundSent, refundReceived, evidenceFile, decideDispute, markRefunded, adminEscrow, storeDigitalFile, previewFile, purchasedFile, sellerTrust
 };

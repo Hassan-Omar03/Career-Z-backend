@@ -386,7 +386,7 @@ const setCommissionRate = asyncHandler(async (req, res) => {
 async function computeEarnings(sellerId) {
   await escrow().autoRelease({ seller: sellerId });
   const [orders, allRateSettings, withdrawals] = await Promise.all([
-    Order.find({ seller: sellerId }).populate('product', 'category').select('status paymentStatus totalPrice currency product escrow'),
+    Order.find({ seller: sellerId }).populate('product', 'category').select('status paymentStatus totalPrice currency product escrow direct'),
     Setting.find({ key: { $regex: `^${COMMISSION_RATE_KEY}` } }),
     SellerWithdrawal.find({ seller: sellerId, status: { $ne: 'rejected' } }).select('amount currency status')
   ]);
@@ -410,6 +410,8 @@ async function computeEarnings(sellerId) {
     if (o.status === 'cancelled') return;
     const b = bucket(o.currency);
     b.grossSales += o.totalPrice;
+    // Paid straight to the seller: never part of the CareerZ wallet balance.
+    if (o.direct) return;
     // Escrow orders: earned when CareerZ releases the held payment (the buyer already paid the fee).
     if (o.escrow?.status) {
       if (o.escrow.status === 'released') b.earnedGross += o.totalPrice;
@@ -659,6 +661,12 @@ const myShipping = asyncHandler(async (req, res) => {
   return ok(res, u?.shippingProfile || { name: u?.fullName || '', phone: u?.phone || '' });
 });
 
+// An unpaid order shows how it will be paid: to the seller (monthly billing) or to CareerZ.
+async function withPayMode(orders, extra = () => ({})) {
+  const on = await require('../services/billing.service').isEnabled();
+  return orders.map((o) => ({ ...o.toObject(), direct: o.paymentStatus === 'pending' ? on : Boolean(o.direct), ...extra(o) }));
+}
+
 const myOrders = asyncHandler(async (req, res) => {
   await require('../services/marketplaceOrders.service').expireUnpaid({ buyer: req.user._id });
   await escrow().autoRelease({ buyer: req.user._id });
@@ -666,7 +674,7 @@ const myOrders = asyncHandler(async (req, res) => {
     .populate('product', 'title price currency images digital.access digital.fileName digital.pages category')
     .sort({ createdAt: -1 });
   const reviewed = new Set((await Review.find({ order: { $in: orders.map((o) => o._id) } }).select('order').lean()).map((r) => String(r.order)));
-  return ok(res, orders.map((o) => ({ ...o.toObject(), reviewed: reviewed.has(String(o._id)) })));
+  return ok(res, await withPayMode(orders, (o) => ({ reviewed: reviewed.has(String(o._id)) })));
 });
 
 // POST /api/marketplace/orders/:id/request-cancellation — buyer asks; the seller has to approve
@@ -747,7 +755,11 @@ const respondToRefund = asyncHandler(async (req, res) => {
     order.status = 'refunded';
     order.paymentStatus = 'refunded';
     // Already paid out to the seller: CareerZ refunds the buyer and takes it from the seller's balance.
-    if (order.escrow?.status === 'released') {
+    if (order.direct) {
+      order.escrow.status = 'refund_due';
+      order.paymentStatus = 'paid'; // until the refund is confirmed
+      await escrow().tellRefundDue(order, 'The seller approved a return.');
+    } else if (order.escrow?.status === 'released') {
       order.escrow.status = 'refund_due';
       await require('../services/notification.service').notifyAdmins({ title: `Refund due: order ${order._id.toString().slice(-8).toUpperCase()}`, body: `The seller approved a return. Refund ${order.currency} ${order.totalPrice} to the buyer; it is taken from the seller's balance.` }).catch(() => {});
     }
@@ -766,7 +778,7 @@ const sellerOrders = asyncHandler(async (req, res) => {
     .populate('buyer', 'fullName email')
     .populate('product', 'title price currency digital.access digital.fileName category')
     .sort({ createdAt: -1 });
-  return ok(res, orders);
+  return ok(res, await withPayMode(orders));
 });
 
 const ORDER_STATUSES = ['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'completed', 'cancelled', 'refunded'];
@@ -796,10 +808,10 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   if (status === 'refunded') order.paymentStatus = 'refunded';
   await order.save();
 
-  await flow.tellBuyer(order, status, status === 'shipped' && order.shipment?.courier ? `${order.shipment.courier}${order.shipment.trackingNo ? `, tracking number ${order.shipment.trackingNo}` : ''}.` : status === 'cancelled' && order.escrow?.status === 'refund_due' ? 'CareerZ will refund your payment.' : '');
+  await flow.tellBuyer(order, status, status === 'shipped' && order.shipment?.courier ? `${order.shipment.courier}${order.shipment.trackingNo ? `, tracking number ${order.shipment.trackingNo}` : ''}.` : status === 'cancelled' && order.escrow?.status === 'refund_due' ? (order.direct ? 'The seller will refund your payment.' : 'CareerZ will refund your payment.') : '');
   if (status === 'cancelled') {
     await notify(req.user._id, { title: `Order cancelled: ${order.currency} ${order.totalPrice}`, sentBy: req.user._id }).catch(() => {});
-  } else if (status === 'delivered' || status === 'completed') {
+  } else if (!order.direct && (status === 'delivered' || status === 'completed')) {
     await notify(req.user._id, { title: `Earnings available: ${order.currency} ${order.totalPrice} from order ${order._id.toString().slice(-8).toUpperCase()}`, sentBy: req.user._id }).catch(() => {});
   }
 
@@ -821,6 +833,8 @@ const updatePaymentStatus = asyncHandler(async (req, res) => {
   if (order.seller.toString() !== req.user._id.toString()) {
     throw new AppError('You are not the seller for this order.', 403);
   }
+  // A confirmed payment is only undone through a cancellation or refund.
+  if (order.escrow?.status) throw new AppError('This order is already paid. Use cancel or refund instead.', 409);
 
   order.paymentStatus = paymentStatus;
   await order.save();

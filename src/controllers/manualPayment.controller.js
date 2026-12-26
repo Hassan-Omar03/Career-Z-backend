@@ -6,7 +6,7 @@ const svc = require('../services/manualPayment.service');
 // POST /api/manual-payments/:kind/:id?       — submit both receipts
 // The seller's account never leaves the server before CareerZ's fee is confirmed.
 const quote = asyncHandler(async (req, res) => {
-  const { openKey, refs, ...q } = await svc.quote(req.user, req.params.kind, req.params.id, req.query);
+  const { openKey, refs, billed, ...q } = await svc.quote(req.user, req.params.kind, req.params.id, req.query);
   if (q.seller) { const { _account, ...seller } = q.seller; q.seller = seller; }
   return ok(res, q);
 });

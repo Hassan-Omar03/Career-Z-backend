@@ -67,7 +67,7 @@ async function cancel(user, id, reason) {
   if (['cancelled', 'refunded', 'completed'].includes(o.status)) throw fail(`This order is already ${o.status}.`, 409);
   const text = String(reason || '').trim().slice(0, 300);
   if (o.paymentStatus === 'pending') {
-    if (await openPayment(o)) throw fail('CareerZ is checking your payment for this order. Wait for the result, then cancel if you still want to.', 409);
+    if (await openPayment(o)) throw fail('Your payment for this order is being checked. Wait for the result, then cancel if you still want to.', 409);
   } else if (!['pending', 'confirmed'].includes(o.status) || o.escrow?.status !== 'held') {
     throw fail('The seller has already started on this order. Use "Ask to cancel" so the seller can agree, or open a dispute after delivery.', 409);
   }
@@ -79,7 +79,7 @@ async function cancel(user, id, reason) {
   o.cancellationRequested = false;
   await o.save();
   await notify(o.seller, { title: `Order ${ref(o)} cancelled by the buyer`, body: text || 'Do not send it.', category: 'marketplace' }).catch(() => {});
-  if (wasPaid) await notifyAdmins({ title: `Refund due: order ${ref(o)}`, body: `The buyer cancelled a paid order before it was packed. Refund ${o.currency} ${o.totalPrice + (o.escrow.fee || 0)}.` }).catch(() => {});
+  if (wasPaid) await require('./marketplaceEscrow.service').tellRefundDue(o, 'The buyer cancelled a paid order before it was packed.');
   return o;
 }
 
@@ -91,6 +91,7 @@ async function removeListing(user, id) {
   const open = await Order.countDocuments({ product: p._id, status: { $nin: ['completed', 'cancelled', 'refunded'] }, $or: [{ paymentStatus: 'paid' }, { status: { $ne: 'pending' } }] });
   if (open) throw fail(`This listing has ${open} order${open === 1 ? '' : 's'} still in progress. Finish ${open === 1 ? 'it' : 'them'} first, or pause the listing.`, 409);
   const unpaid = await Order.find({ product: p._id, status: 'pending', paymentStatus: 'pending' });
+  for (const o of unpaid) if (await openPayment(o)) throw fail('A buyer has sent payment for an order on this listing. Wait until it is confirmed.', 409);
   for (const o of unpaid) { o.status = 'cancelled'; flow.addStep(o, 'cancelled', user._id, 'The seller removed this listing'); await o.save(); await flow.tellBuyer(o, 'cancelled', 'The seller removed this item.'); }
   if (!(await Order.exists({ product: p._id }))) { await p.deleteOne(); return { deleted: true }; }
   p.status = 'removed';

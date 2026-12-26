@@ -779,6 +779,7 @@ const decideFeeRefund = asyncHandler(async (req, res) => {
   fee.refund.processedBy = req.user._id;
   if (decision === 'refunded' && !fee.refund.duplicate) fee.status = 'refunded';
   await fee.save();
+  if (decision === 'refunded' && !fee.refund.duplicate) await require('../services/billing.service').reverseForFee(fee);
 
   // Student, every approved parent and whoever paid hear the refund decision.
   const familyRecipients = [String(fee.student), ...(await ParentChildLink.find({ student: fee.student, status: 'approved' }).distinct('parent')).map(String), ...(fee.paidBy ? [String(fee.paidBy)] : [])];
@@ -803,6 +804,17 @@ const listFees = asyncHandler(async (req, res) => {
 });
 
   const markFeePaid = asyncHandler(async (req, res) => {
+  // With monthly billing, counter money is recorded here and counted on the institute's statement.
+  const billing = require('../services/billing.service');
+  if (await billing.isEnabled()) {
+    const owed = await Fee.findById(req.params.feeId);
+    if (!owed) throw new AppError('Fee record not found.', 404);
+    const school = await Institution.findById(owed.institution);
+    if (!school) throw new AppError('Institution not found.', 404);
+    if (String(school.owner) !== String(req.user._id) && !school.staff.some((s) => String(s.user) === String(req.user._id) && s.permissions.includes('fee:manage'))) throw new AppError('Fee management permission is required.', 403);
+    assertInstitutionVerified(school);
+    return ok(res, await billing.recordCounterPayment(owed, school, req.user, req.body), 'Recorded. It is counted on the CareerZ statement.');
+  }
   // Cash at the counter skips CareerZ's fee: the student pays through the app instead.
   throw new AppError('This payment method was replaced. Use Pay by bank transfer: pay the CareerZ fee and the seller, then upload both receipts.', 410);
   // eslint-disable-next-line no-unreachable

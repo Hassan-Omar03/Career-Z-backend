@@ -16,7 +16,7 @@ const legSchema = new mongoose.Schema({
 
 const manualPaymentSchema = new mongoose.Schema({
   number: { type: String, required: true, unique: true },
-  kind: { type: String, enum: ['fee', 'course', 'tutoring', 'marketplace_order', 'donation', 'featured_job', 'subscription', 'wallet_topup', 'agent_commission', 'recruitment_invoice', 'sponsorship_payment', 'employer_package', 'ad_free', 'freelance_milestone'], required: true, index: true },
+  kind: { type: String, enum: ['fee', 'course', 'tutoring', 'marketplace_order', 'donation', 'featured_job', 'subscription', 'wallet_topup', 'agent_commission', 'recruitment_invoice', 'sponsorship_payment', 'employer_package', 'ad_free', 'freelance_milestone', 'commission_statement'], required: true, index: true },
   title: { type: String, required: true },
   // Who pays and who receives, with the phone numbers the admin calls to check.
   payer: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
@@ -39,6 +39,13 @@ const manualPaymentSchema = new mongoose.Schema({
   agentCommission: { type: mongoose.Schema.Types.ObjectId, ref: 'Commission', default: null },
   recruitmentInvoice: { type: mongoose.Schema.Types.ObjectId, ref: 'RecruitmentInvoice', default: null },
   sponsorship: { type: mongoose.Schema.Types.ObjectId, ref: 'Sponsorship', default: null },
+  // Monthly billing: a "direct" payment goes only to the receiver; CareerZ bills billedTo later.
+  direct: { type: Boolean, default: false },
+  billedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  billedCommission: { type: Number, default: 0 },
+  billedRate: { type: Number, default: 0 },
+  escalatedAt: { type: Date, default: null },
+  statement: { type: mongoose.Schema.Types.ObjectId, ref: 'CommissionStatement', default: null },
   // Employer package (master 12.18): the company it is for (staff may pay for it).
   employerAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   // Master 6.10: for a large donation the donor says where the money comes from.

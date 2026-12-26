@@ -4,6 +4,7 @@ const ManualPayment = require('../models/ManualPayment');
 const User = require('../models/User');
 const Setting = require('../models/Setting');
 const AppError = require('../utils/AppError');
+const billing = require('./billing.service');
 const { commissionRate } = require('../utils/receiptCalc');
 const { notify, notifyAdmins } = require('./notification.service');
 
@@ -88,6 +89,11 @@ const RESOLVERS = {
     if (order.paymentStatus !== 'pending' || ['cancelled', 'refunded'].includes(order.status)) throw fail('This order is not waiting for payment.', 409);
     const category = order.product?.category;
     const rateKey = category && await Setting.exists({ key: `marketplace_commission_percent:${category}` }) ? `marketplace_commission_percent:${category}` : 'marketplace_commission_percent';
+    // Monthly billing: the buyer pays the seller directly; CareerZ bills the seller its commission.
+    const open = await ManualPayment.findOne({ openKey: `marketplace_order:${id}` }).select('direct');
+    if (open ? open.direct === true : await billing.isEnabled()) {
+      return { title: `Order: ${order.product?.title || 'item'}`, price: order.totalPrice, currency: order.currency || 'PKR', recipient: order.seller, rateKey, rateContext: { category, product: order.product?._id }, refs: { order: order._id } };
+    }
     // Escrow (master 16B.7): the buyer pays the whole amount to CareerZ, which releases it to the
     // seller after delivery. The CareerZ fee is included in that one transfer.
     const rate = await commissionRate(rateKey, null, { amount: order.totalPrice, category, product: order.product?._id });
@@ -166,6 +172,14 @@ const RESOLVERS = {
     if (!(amount > 0) || amount > remaining) throw fail(`Enter an amount up to the remaining ${s.currency} ${remaining}.`);
     return { title: `Scholarship: ${s.scholarship?.title || 'sponsorship'}`, price: amount, currency: s.currency || 'PKR', recipient: s.student, rateKey: 'scholarship_commission_percent', refs: { sponsorship: s._id }, donation: true };
   },
+  // The monthly CareerZ commission statement, paid into CareerZ's account.
+  async commission_statement(user, id) {
+    if (!mongoose.isValidObjectId(id)) throw fail('Statement not found.', 404);
+    const s = await require('../models/CommissionStatement').findById(id);
+    if (!s || String(s.account) !== String(user._id)) throw fail('Statement not found.', 404);
+    if (s.status !== 'unpaid') throw fail(`This statement is already ${s.status}.`, 409);
+    return { title: `CareerZ commission ${s.number} (${s.period})`, price: s.amount, currency: s.currency, recipient: null, refs: { statement: s._id } };
+  },
   async wallet_topup(user, id, body) {
     const amount = round2(body.amount);
     if (!(amount >= 1)) throw fail('Enter the amount to add.');
@@ -181,7 +195,11 @@ async function quote(user, kind, id, body = {}) {
   const item = await resolve(user, id, body);
   const { amount: price, currency } = await toPkr(item.price, item.currency);
   const careerz = await platformAccount();
-  if (!careerz.accountTitle) throw fail('CareerZ has not published its payment account yet. Please try again later.', 503);
+  const openKey = `${kind}:${item.openSuffix ?? String(id)}${kind === 'donation' ? `:${user._id}` : ''}`;
+  const open = await ManualPayment.findOne({ openKey }).select('status payer number commission commissionLeg direct');
+  // A payment already under way keeps the way it started, even if billing is switched in between.
+  const direct = billing.DIRECT_KINDS.includes(kind) && (open ? open.direct === true : await billing.isEnabled());
+  if (!direct && !careerz.accountTitle) throw fail('CareerZ has not published its payment account yet. Please try again later.', 503);
   let rate = 0;
   let commission = price;
   let sellerAmount = 0;
@@ -189,15 +207,29 @@ async function quote(user, kind, id, body = {}) {
   if (item.recipient) {
     // A fee already fixed (an agreement invoice) is used as it is; otherwise the service rate on top.
     rate = item.fixedCommission != null ? (price > 0 ? round2((item.fixedCommission / price) * 100) : 0) : await commissionRate(item.rateKey, null, { amount: price, country: user.country, ...item.rateContext });
-    commission = item.fixedCommission != null ? round2(item.fixedCommission) : round2((price * rate) / 100);
+    // A fixed fee is in the item's own currency: convert it the same way the price was.
+    commission = item.fixedCommission != null ? round2(item.price > 0 ? item.fixedCommission * (price / item.price) : 0) : round2((price * rate) / 100);
     sellerAmount = price;
     recipient = await User.findById(item.recipient).select('fullName email phone status +payoutAccount');
     if (!recipient || recipient.status !== 'active') throw fail('The seller account is not active.', 409);
     if (String(recipient._id) === String(user._id)) throw fail('You cannot pay yourself.', 403);
     if (!recipient.payoutAccount?.accountNumber) throw fail(`${recipient.fullName} has not added the bank or wallet account to receive payments yet.`, 409);
   }
-  const openKey = `${kind}:${item.openSuffix ?? String(id)}${kind === 'donation' ? `:${user._id}` : ''}`;
-  const open = await ManualPayment.findOne({ openKey }).select('status payer number commission commissionLeg');
+  let billed = null;
+  if (direct && recipient) {
+    let billedUser = recipient._id;
+    if (kind === 'agent_commission') billedUser = user._id;
+    if (kind === 'recruitment_invoice') billedUser = (await require('../models/Institution').findById(item.refs.institution).select('owner')).owner;
+    if (!open) {
+      try { await billing.assertCanTransact({ kind, billedUser, actingUser: user._id }); } catch (e) {
+        if (e.statusCode === 409) await billing.remindToSign(billedUser);
+        throw e;
+      }
+    }
+    billed = { billedTo: billedUser, billedCommission: commission, billedRate: rate };
+    commission = 0;
+    rate = 0;
+  }
   if (open && String(open.payer) !== String(user._id)) throw fail('Someone else has already sent a payment for this; CareerZ is checking it.', 409);
   // commission: pay CareerZ first · waiting: CareerZ is checking that · seller: pay the seller · checking: all sent
   const stage = !open ? (commission > 0 && sellerAmount > 0 ? 'commission' : 'seller') : open.status === 'commission_verified' ? 'seller' : open.status === 'commission_submitted' ? 'waiting' : 'checking';
@@ -210,7 +242,9 @@ async function quote(user, kind, id, body = {}) {
     careerzAccount: careerz,
     // The seller's account is shown only once CareerZ's fee is confirmed (or when there is no fee).
     seller: recipient ? { id: recipient._id, name: recipient.fullName, phone: recipient.phone || '', account: stage === 'seller' ? account : null, _account: account } : null,
-    refs: item.refs, openKey
+    refs: item.refs, openKey, direct, billed,
+    // Shown to the payer only when the commission will be on their own monthly bill.
+    yourCommission: billed && billing.PAYER_BILLED.includes(kind) ? billed.billedCommission : 0
   };
 }
 
@@ -281,7 +315,7 @@ async function submit(user, kind, id, body = {}) {
       payerSnapshot: { name: user.fullName, email: user.email, phone },
       recipient: q.seller?.id || null,
       recipientSnapshot: q.seller ? { name: q.seller.name, email: '', phone: q.seller.phone, account: twoStep ? null : q.seller._account } : null,
-      ...q.refs, currency: q.currency, price: q.price, commissionRate: q.commissionRate, commission: q.commission, sellerAmount: q.sellerAmount,
+      ...q.refs, direct: q.direct, ...(q.billed || {}), currency: q.currency, price: q.price, commissionRate: q.commissionRate, commission: q.commission, sellerAmount: q.sellerAmount,
       commissionLeg, sellerLeg, txnKeys: legs, openKey: q.openKey, status: twoStep ? 'commission_submitted' : 'submitted', sourceOfFunds,
       history: [{ action: twoStep ? 'service_fee_paid' : 'submitted', by: user._id, note: `${q.currency} ${twoStep ? q.commission : q.total}` }]
     });
@@ -289,8 +323,8 @@ async function submit(user, kind, id, body = {}) {
     if (e?.code === 11000) throw fail('This payment or transaction ID was already submitted.', 409);
     throw e;
   }
-  await notifyAdmins({ title: twoStep ? `CareerZ service fee to verify: ${mp.number}` : `Manual payment to verify: ${mp.number}`, body: `${q.title}: ${q.currency} ${twoStep ? q.commission : q.total} from ${user.fullName} (${phone}).` }).catch(() => {});
-  if (mp.recipient && sellerLeg) await notify(mp.recipient, { title: `Payment sent to your account: ${q.currency} ${q.sellerAmount}`, body: `${user.fullName} says they paid you for ${q.title} (transaction ${sellerLeg.transactionId}). Please confirm in your wallet whether it arrived.`, link: '/dashboard?tab=wallet' }).catch(() => {});
+  if (!mp.direct) await notifyAdmins({ title: twoStep ? `CareerZ service fee to verify: ${mp.number}` : `Manual payment to verify: ${mp.number}`, body: `${q.title}: ${q.currency} ${twoStep ? q.commission : q.total} from ${user.fullName} (${phone}).` }).catch(() => {});
+  if (mp.recipient && sellerLeg) await notify(mp.recipient, { title: `Payment sent to your account: ${q.currency} ${q.sellerAmount}`, body: `${user.fullName} says they paid you for ${q.title} (transaction ${sellerLeg.transactionId}). ${mp.direct ? 'Confirm in your wallet that it arrived: the buyer gets access as soon as you do.' : 'Please confirm in your wallet whether it arrived.'}`, link: '/dashboard?tab=wallet' }, { email: mp.direct }).catch(() => {});
   return mp;
 }
 
@@ -304,6 +338,8 @@ async function confirmReceived(user, id, { received, note }) {
   mp.history.push({ action: received ? 'seller_confirmed' : 'seller_denied', by: user._id, note: mp.recipientConfirmation.note });
   await mp.save();
   if (!received) await notifyAdmins({ title: `Seller says payment did NOT arrive: ${mp.number}`, body: `${mp.title}. ${mp.recipientConfirmation.note}` }).catch(() => {});
+  // Monthly billing: the receiver's own confirmation grants the purchase and counts it.
+  if (received && mp.direct) return finalize(mp, { decision: 'approve', by: user._id, text: 'Confirmed by the receiver' });
   return mp;
 }
 
@@ -334,7 +370,7 @@ async function grant(mp, session) {
     Object.assign(link, { feePaidAt: new Date(), feePaidBy: mp.payer, feePaidByRole: payer?.role || 'Student', feeReceipt: ref });
     await link.save({ session });
   } else if (mp.kind === 'marketplace_order') {
-    mp._escrowOrder = await require('./marketplaceEscrow.service').hold(mp.order, mp.price, session);
+    mp._escrowOrder = await require('./marketplaceEscrow.service').hold(mp.order, mp.price, session, { direct: mp.direct === true });
   } else if (mp.kind === 'freelance_milestone') {
     await require('./freelance.service').hold(mp, session);
   } else if (mp.kind === 'donation') {
@@ -378,6 +414,9 @@ async function grant(mp, session) {
     s.paidAmount = round2((s.paidAmount || 0) + amount);
     s.status = s.paidAmount >= s.amount ? 'completed' : 'active';
     await s.save({ session });
+  } else if (mp.kind === 'commission_statement') {
+    const r = await require('../models/CommissionStatement').updateOne({ _id: mp.statement, status: 'unpaid' }, { $set: { status: 'paid', paidAt: new Date(), payment: mp._id }, $push: { history: { action: 'paid', by: mp.review?.by || null, note: ref } } }, { session });
+    if (!r.modifiedCount) throw fail('This statement is no longer waiting for payment.', 409);
   } else if (mp.kind === 'wallet_topup') {
     await require('../models/Wallet').findOneAndUpdate({ user: mp.payer, currency: mp.currency }, { $inc: { available: mp.price } }, { upsert: true, session, setDefaultsOnInsert: true });
     await require('../models/WalletTransaction').create([{ user: mp.payer, type: 'topup', amount: mp.price, currency: mp.currency, status: 'completed', reference: ref, note: 'Bank transfer top-up (verified by CareerZ)' }], { session });
@@ -407,17 +446,24 @@ async function decide(admin, id, { decision, note }) {
   if (decision === 'approve' && mp.recipient && mp.recipientConfirmation?.received === false && !text) {
     throw fail('The seller says this money did not arrive. Call them, then write what they confirmed before approving.');
   }
+  return finalize(mp, { decision, by: admin._id, text });
+}
+
+// Approves or rejects a submitted payment: CareerZ finance, or (monthly billing) the receiver.
+async function finalize(mp, { decision, by, text }) {
   await mongoose.connection.transaction(async (session) => {
     // Claimed in the transaction: two admins (or a double click) decide it once.
-    const claimed = await ManualPayment.findOneAndUpdate({ _id: mp._id, status: 'submitted' }, { $set: { status: decision === 'approve' ? 'approved' : 'rejected', openKey: null, review: { by: admin._id, at: new Date(), note: text } }, $push: { history: { action: decision === 'approve' ? 'approved' : 'rejected', by: admin._id, note: text } } }, { new: true, session });
+    const claimed = await ManualPayment.findOneAndUpdate({ _id: mp._id, status: 'submitted' }, { $set: { status: decision === 'approve' ? 'approved' : 'rejected', openKey: null, review: { by, at: new Date(), note: text } }, $push: { history: { action: decision === 'approve' ? 'approved' : 'rejected', by, note: text } } }, { new: true, session });
     if (!claimed) throw fail('This payment was already decided.', 409);
     if (decision === 'approve') {
       await grant(claimed, session);
       await claimed.save({ session });
       await require('./receipt.service').issueForManualPayment(claimed, session);
+      await billing.entryForPayment(claimed, session);
     }
   });
   const fresh = await ManualPayment.findById(mp._id);
+  if (fresh.kind === 'commission_statement') await billing.refreshHold(fresh.payer);
   const total = round2(fresh.commission + fresh.sellerAmount);
   if (decision === 'approve' && fresh.kind === 'freelance_milestone') await require('./freelance.service').tellFunded(fresh).catch(() => {});
   if (decision === 'approve') require('./plugins.service').emit('payment.approved', { paymentId: fresh._id, number: fresh.number, kind: fresh.kind, title: fresh.title, amount: total, currency: fresh.currency });
@@ -427,9 +473,9 @@ async function decide(admin, id, { decision, note }) {
     if (order) await require('./marketplaceEscrow.service').tellPaid(order);
   }
   await notify(fresh.payer, decision === 'approve'
-    ? { title: `Payment verified: ${fresh.title}`, body: `${fresh.currency} ${total} confirmed by CareerZ. Ref ${fresh.number}.`, link: '/dashboard' }
+    ? { title: `Payment verified: ${fresh.title}`, body: `${fresh.currency} ${total} ${fresh.direct ? 'confirmed' : 'confirmed by CareerZ'}. Ref ${fresh.number}.`, link: '/dashboard' }
     : { title: `Payment not verified: ${fresh.title}`, body: `${text} Ref ${fresh.number}. Contact CareerZ support if you think this is wrong.`, link: '/dashboard' }, { email: true }).catch(() => {});
-  if (fresh.recipient) await notify(fresh.recipient, { title: decision === 'approve' ? `Sale confirmed: ${fresh.title}` : `Payment rejected: ${fresh.title}`, body: decision === 'approve' ? `CareerZ verified ${fresh.currency} ${fresh.sellerAmount} paid to your account.` : text }).catch(() => {});
+  if (fresh.recipient) await notify(fresh.recipient, { title: decision === 'approve' ? `Sale confirmed: ${fresh.title}` : `Payment rejected: ${fresh.title}`, body: decision === 'approve' ? `${fresh.direct ? 'Recorded' : 'CareerZ verified'}: ${fresh.currency} ${fresh.sellerAmount} paid to your account.` : text }).catch(() => {});
   return fresh;
 }
 
@@ -437,11 +483,13 @@ async function decide(admin, id, { decision, note }) {
 const ADMIN_FIELDS = 'fullName email phone status';
 async function adminList(admin, { status = 'submitted' } = {}) {
   await require('../utils/platformFinance').assertPlatformFinance(admin);
-  const filter = status === 'submitted' ? { status: { $in: ['commission_submitted', 'submitted'] } } : ['commission_verified', 'approved', 'rejected'].includes(status) ? { status } : {};
+  const needsAdmin = [{ escalatedAt: { $ne: null } }, { 'recipientConfirmation.received': false }];
+  const filter = status === 'submitted' ? { $or: [{ status: 'commission_submitted' }, { status: 'submitted', direct: { $ne: true } }, { status: 'submitted', direct: true, $or: needsAdmin }] }
+    : status === 'waiting_receiver' ? { status: 'submitted', direct: true, escalatedAt: null, 'recipientConfirmation.received': null } : ['commission_verified', 'approved', 'rejected'].includes(status) ? { status } : {};
   return ManualPayment.find(filter).populate('payer', ADMIN_FIELDS).populate('recipient', ADMIN_FIELDS).sort({ createdAt: status === 'submitted' ? 1 : -1 }).limit(300).lean();
 }
 const mine = (user) => ManualPayment.find({ payer: user._id }).select('-txnKeys -openKey').sort({ createdAt: -1 }).limit(100).lean();
-const incoming = (user) => ManualPayment.find({ recipient: user._id, sellerLeg: { $ne: null } }).select('number kind title currency sellerAmount sellerLeg.transactionId sellerLeg.paidOn payerSnapshot.name status recipientConfirmation createdAt').sort({ createdAt: -1 }).limit(100).lean();
+const incoming = (user) => ManualPayment.find({ recipient: user._id, sellerLeg: { $ne: null } }).select('number kind title currency sellerAmount sellerLeg.transactionId sellerLeg.paidOn payerSnapshot.name status recipientConfirmation direct createdAt').sort({ createdAt: -1 }).limit(100).lean();
 
 // Admin: both receipts. Buyer: their own. Seller: only the receipt of the money sent to them.
 async function proof(user, id, leg) {
