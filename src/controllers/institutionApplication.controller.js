@@ -446,6 +446,7 @@ const acceptAndEnroll = asyncHandler(async (req, res) => {
       currency: agreed.currency, totalProgramFee: agreed.totalTuitionFee,
       billingFrequency: programPlan.billingFrequency || 'monthly', billingIntervalCount: programPlan.billingIntervalCount || 1,
       numberOfTerms: programPlan.numberOfTerms || 1, installmentsPerBillingCycle: programPlan.installmentsPerBillingCycle || 1,
+      installments: agreed.installments || programPlan.installments || 1,
       academicYearStart: programPlan.academicYearStart, academicYearEnd: programPlan.academicYearEnd,
       firstDueDate: programPlan.firstDueDate || new Date(), invoiceGenerationDay: programPlan.invoiceGenerationDay || 1,
       dueDay: programPlan.dueDay || 10, gracePeriodDays: programPlan.gracePeriodDays || 0,

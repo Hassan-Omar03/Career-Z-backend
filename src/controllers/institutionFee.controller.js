@@ -52,7 +52,7 @@ const updateProgramBilling = asyncHandler(async (req, res) => {
 
   const allowed = [
     'billingFrequency', 'billingIntervalCount', 'academicYearStart', 'academicYearEnd', 'firstDueDate',
-    'invoiceGenerationDay', 'dueDay', 'gracePeriodDays', 'numberOfTerms', 'installmentsPerBillingCycle',
+    'invoiceGenerationDay', 'dueDay', 'gracePeriodDays', 'numberOfTerms', 'installments', 'installmentsPerBillingCycle',
     'autoGenerateInvoices', 'autoSendReminders', 'lateFeeEnabled', 'lateFeeType', 'lateFeeValue',
     'maximumLateFee', 'minimumPartialPayment', 'accessRestrictionPolicy', 'reminderRules'
   ];

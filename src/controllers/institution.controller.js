@@ -60,7 +60,7 @@ const createProgram = asyncHandler(async (req, res) => {
     normalizedAdditionalFees[type] = { enabled: Boolean(additionalFees[type]?.enabled), amount: Boolean(additionalFees[type]?.enabled) ? Number(additionalFees[type]?.amount) || 0 : 0 };
     if (type === 'hostel') normalizedAdditionalFees[type] = { ...normalizedAdditionalFees[type], securityDeposit: Number(additionalFees[type]?.securityDeposit) || 0, messAvailable: Boolean(additionalFees[type]?.messAvailable), messMonthlyAmount: Number(additionalFees[type]?.messMonthlyAmount) || 0, recurrence: 'every_cycle' };
   }
-  const program = await InstitutionProgram.create({ institution: institution._id, name, department, classSection, durationTerms: Number(durationTerms) || 8, admissionFee: Number(admissionFee) || 0, totalTuitionFee: Number(totalTuitionFee), installments: Number(installments) || Number(durationTerms) || 8, currency: currency || 'PKR', additionalFees: normalizedAdditionalFees, createdBy: req.user._id });
+  const program = await InstitutionProgram.create({ institution: institution._id, name, department, classSection, durationTerms: Number(durationTerms) || 8, admissionFee: Number(admissionFee) || 0, totalTuitionFee: Number(totalTuitionFee), installments: Number(installments) || 1, currency: currency || 'PKR', additionalFees: normalizedAdditionalFees, createdBy: req.user._id });
 
   // Apply a newly configured plan to students who were accepted before fee plans existed.
   const students = await StudentProfile.find({ primaryInstitution: institution._id, program: name });

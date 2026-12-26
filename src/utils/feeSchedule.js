@@ -62,7 +62,8 @@ function buildPeriodPlan(schedule) {
   const start = schedule.academicYearStart || schedule.firstDueDate || new Date();
   const end = schedule.academicYearEnd || new Date(start.getFullYear() + 1, start.getMonth(), start.getDate());
   const totalMonths = Math.max(interval, Math.round((end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth())));
-  const periodsCount = Math.max(1, Math.floor(totalMonths / interval));
+  // The institution's own number of installments decides, unless it set the academic year's end.
+  const periodsCount = !schedule.academicYearEnd && schedule.installments ? schedule.installments : Math.max(1, Math.floor(totalMonths / interval));
   const per = round2(total / periodsCount);
   let allocated = 0;
   const periods = [];

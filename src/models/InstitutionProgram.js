@@ -9,7 +9,7 @@ const schema = new mongoose.Schema({
   durationTerms: { type: Number, required: true, min: 1, default: 8 },
   admissionFee: { type: Number, required: true, min: 0, default: 0 },
   totalTuitionFee: { type: Number, required: true, min: 1 },
-  installments: { type: Number, required: true, min: 1, default: 8 },
+  installments: { type: Number, required: true, min: 1, default: 1 },
   currency: { type: String, required: true, default: 'PKR' },
   additionalFees: {
     exam: { enabled: { type: Boolean, default: false }, amount: { type: Number, min: 0, default: 0 } },

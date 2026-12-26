@@ -19,6 +19,9 @@ const feeScheduleSchema = new mongoose.Schema(
     billingIntervalCount: { type: Number, min: 1, default: 1 },
     numberOfTerms: { type: Number, min: 1, default: 1 },
     installmentsPerBillingCycle: { type: Number, min: 1, default: 1 },
+    // How many bills the total is split into, as agreed on the programme. Used when no academic
+    // year end is set; null on older schedules, which keep the 12-month split they started with.
+    installments: { type: Number, min: 1, default: null },
 
     academicYearStart: { type: Date, default: null },
     academicYearEnd: { type: Date, default: null },
