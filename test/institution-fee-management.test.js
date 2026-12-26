@@ -57,6 +57,13 @@ function makeSchedule(overrides = {}) {
   });
 }
 
+// A year that starts this month, for tests that need the first period (even split) and a next one.
+// With fixed 2026 dates they would sit on the last period from December on.
+const freshYear = () => {
+  const now = new Date();
+  return { academicYearStart: new Date(now.getFullYear(), now.getMonth(), 1), academicYearEnd: new Date(now.getFullYear() + 1, now.getMonth(), 1) };
+};
+
 test('monthly school fee generation splits the total evenly across 12 months', async () => {
   const schedule = await makeSchedule();
   const plan = feeSchedule.buildPeriodPlan(schedule);
@@ -82,7 +89,7 @@ test('annual college fee generation produces one invoice per academic year', asy
 });
 
 test('institution-selected installments work for any academic billing cycle with unequal-safe rounding', async () => {
-  const schedule = await makeSchedule({ installmentsPerBillingCycle: 3, totalProgramFee: 100 });
+  const schedule = await makeSchedule({ installmentsPerBillingCycle: 3, totalProgramFee: 100, ...freshYear() });
   const created1 = await feeSchedule.generateCurrentCycle(schedule, owner._id);
   assert.equal(created1.length, 3);
   const total = created1.reduce((s, f) => s + f.amount, 0);
@@ -212,7 +219,7 @@ test('a fee already fully paid cannot be adjusted with a further discount (paid-
 });
 
 test('an unpaid mistaken invoice can be cancelled with an audit reason, while paid invoices remain immutable', async () => {
-  const schedule = await makeSchedule();
+  const schedule = await makeSchedule(freshYear());
   const [fee] = await feeSchedule.generateCurrentCycle(schedule, owner._id);
   const cancelled = await invoke(feeCtrl.cancelInvoice, { user: owner, params: { feeId: fee._id.toString() }, body: { reason: 'Generated for the wrong student' } });
   assert.equal(cancelled.status, 200);
@@ -303,7 +310,7 @@ test('a rejected refund request never changes the fee\'s paid status', async () 
 });
 
 test('institution-selected installments round-trip safely without floating-point drift', async () => {
-  const schedule = await makeSchedule({ totalProgramFee: 100.01, installmentsPerBillingCycle: 7 });
+  const schedule = await makeSchedule({ totalProgramFee: 100.01, installmentsPerBillingCycle: 7, ...freshYear() });
   const created7 = await feeSchedule.generateCurrentCycle(schedule, owner._id);
   assert.equal(created7.length, 7);
   const total = created7.reduce((s, f) => s + f.amount, 0);
