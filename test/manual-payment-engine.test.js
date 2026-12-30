@@ -37,7 +37,7 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 let seq = 0;
 const leg = (amount, extra = {}) => ({ amount, transactionId: `TXN${Date.now()}${++seq}`, paidOn: new Date().toISOString(), file: { name: 'receipt.png', data: PNG }, ...extra });
 const walletOf = async (who, cur = 'PKR') => (await model('Wallet').findOne({ user: u[who]._id, currency: cur }))?.available || 0;
-const bank = { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Owner Account', accountNumber: 'PK36HABB0000001123456702' };
+const bank = { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Owner Account', accountNumber: 'PK13HABB0000001123456702' };
 const newFee = (amount) => model('Fee').create({ institution: school._id, student: u.Kid._id, recordedBy: u.Owner._id, title: `Fee ${amount}`, amount, currency: 'PKR', status: 'pending', dueDate: new Date(Date.now() + 864e5) });
 
 before(async () => {

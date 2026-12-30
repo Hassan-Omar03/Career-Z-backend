@@ -142,7 +142,7 @@ const registerInstitution = asyncHandler(async (req, res) => {
 // GET /api/institutions (public listing, approved + active only)
 const listInstitutions = asyncHandler(async (req, res) => {
   const { country, type, q } = req.query;
-  const filter = { status: 'active', verificationStatus: 'approved' };
+  const filter = { status: 'active', verificationStatus: 'approved', hiddenFromPublic: { $ne: true } };
   if (country) filter.country = country;
   if (type) filter.type = type;
   if (typeof q === 'string' && q.trim()) filter.name = { $regex: q.trim().slice(0, 80).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
@@ -1506,6 +1506,8 @@ const saveMyPayoutProfile = asyncHandler(async (req, res) => {
   const preferredMethod = String(req.body.preferredMethod || 'platform_wallet');
   if (!allowed.includes(preferredMethod)) throw new AppError('Invalid preferred payout method.', 422);
   const clean = (value) => String(value || '').trim();
+  const iban = clean(req.body.bank?.iban).toUpperCase().replace(/[\s-]/g, '');
+  if (iban.startsWith('PK') && !require('../utils/payoutAccount').ibanValid(iban)) throw new AppError('This IBAN is not correct. Check every digit against your bank app or cheque book.', 422);
   const profile = await PayoutProfile.findOneAndUpdate(
     { user: req.user._id },
     { $set: {

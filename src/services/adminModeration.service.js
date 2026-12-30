@@ -15,15 +15,19 @@ const OWNER = 'fullName email phone roles status city country';
 const KINDS = {
   job: { model: 'Job', label: 'job', owner: 'postedBy', live: 'active', fields: 'title company city country type status salaryMin salaryMax currency createdAt adminRemoval institution', text: ['title', 'company', 'description'] },
   product: { model: 'Product', label: 'product', owner: 'seller', live: 'active', fields: 'title category price currency stock status createdAt adminRemoval images', text: ['title', 'description', 'category'] },
-  scholarship: { model: 'Scholarship', label: 'scholarship', owner: 'donor', alsoOwner: 'publishedBy', live: 'open', fields: 'title amount currency country status createdAt adminRemoval applicationDeadline donor publishedBy provider', text: ['title', 'description'] }
+  scholarship: { model: 'Scholarship', label: 'scholarship', owner: 'donor', alsoOwner: 'publishedBy', live: 'open', fields: 'title amount currency country status createdAt adminRemoval applicationDeadline donor publishedBy provider', text: ['title', 'description'] },
+  // Hidden by a flag: the owner, staff and students keep using it, the public does not see it.
+  institution: { model: 'Institution', label: 'institute', owner: 'owner', flag: 'hiddenFromPublic', name: 'name', fields: 'name type city country status verificationStatus createdAt adminRemoval hiddenFromPublic', text: ['name', 'description', 'city'] },
+  course: { model: 'Course', label: 'course', owner: 'teacher', flag: 'testOnly', name: 'title', fields: 'title subject price currency published createdAt adminRemoval testOnly', text: ['title', 'subject', 'description'] }
 };
-const kindOf = (k) => { if (!KINDS[k]) throw fail('Choose job, product or scholarship.', 404); return KINDS[k]; };
+const kindOf = (k) => { if (!KINDS[k]) throw fail('Choose job, product, scholarship, institution or course.', 404); return KINDS[k]; };
 const rx = (q) => ({ $regex: String(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0, 80), $options: 'i' });
 
 async function search(query = {}) {
   const k = kindOf(query.kind || 'job');
   const filter = {};
-  if (query.status === 'removed') filter.status = 'removed_by_admin';
+  if (k.flag) { if (query.status) filter[k.flag] = query.status === 'removed' ? true : { $ne: true }; }
+  else if (query.status === 'removed') filter.status = 'removed_by_admin';
   else if (query.status === 'live') filter.status = k.live;
   else filter.status = { $nin: ['removed'] };
   if (query.q) filter.$or = k.text.map((f) => ({ [f]: rx(query.q) }));
@@ -31,6 +35,7 @@ async function search(query = {}) {
   if (k.alsoOwner) find = find.populate(k.alsoOwner, OWNER);
   const rows = await find.lean();
   return rows.map((r) => {
+    if (k.flag) Object.assign(r, { title: r[k.name], category: r.type || r.subject || '', status: r[k.flag] ? 'removed_by_admin' : r.verificationStatus || (r.published ? 'active' : 'draft') });
     const owner = r[k.owner] || (k.alsoOwner && r[k.alsoOwner]) || null;
     const image = (r.images || []).find((u) => /^https:\/\//.test(u)) || null;
     return { kind: query.kind || 'job', _id: r._id, title: r.title, company: r.company || r.provider?.name || '', category: r.category || r.type || '', price: r.price ?? r.amount ?? null, salary: r.salaryMin || r.salaryMax ? [r.salaryMin, r.salaryMax].filter(Boolean).join(' – ') : '', currency: r.currency || 'PKR', status: r.status, createdAt: r.createdAt, place: [r.city, r.country].filter(Boolean).join(', '), image, adminRemoval: r.status === 'removed_by_admin' ? r.adminRemoval : null, owner: owner ? { _id: owner._id, fullName: owner.fullName, email: owner.email, phone: owner.phone || '', roles: owner.roles } : null };
@@ -43,6 +48,13 @@ async function remove(admin, kind, id, body = {}) {
   if (reason.length < 5) throw fail('Write why it is being removed. The owner will see it.');
   const doc = await M(k.model).findById(mongoose.isValidObjectId(id) ? id : null);
   if (!doc) throw fail('Not found.', 404);
+  if (k.flag) {
+    if (doc[k.flag]) throw fail('Already hidden.', 409);
+    // Written directly: an old record with another field missing can still be hidden.
+    await M(k.model).updateOne({ _id: doc._id }, { $set: { [k.flag]: true, adminRemoval: { by: admin._id, at: new Date(), reason, previousStatus: '' } } });
+    await notify(doc[k.owner], { title: `Your ${k.label} was hidden by CareerZ admin`, body: `"${doc[k.name]}" is no longer shown to the public. Your dashboard keeps working. Reason: ${reason}`, link: '/dashboard' }, { email: true }).catch(() => {});
+    return { removed: true, status: 'removed_by_admin' };
+  }
   if (doc.status === 'removed_by_admin') throw fail('Already removed.', 409);
   doc.adminRemoval = { by: admin._id, at: new Date(), reason, previousStatus: doc.status };
   doc.status = 'removed_by_admin';
@@ -66,6 +78,12 @@ async function restore(admin, kind, id) {
   const k = kindOf(kind);
   const doc = await M(k.model).findById(mongoose.isValidObjectId(id) ? id : null);
   if (!doc) throw fail('Not found.', 404);
+  if (k.flag) {
+    if (!doc[k.flag]) throw fail('It is not hidden.', 409);
+    await M(k.model).updateOne({ _id: doc._id }, { $set: { [k.flag]: false, adminRemoval: { by: null, at: null, reason: '', previousStatus: '' } } });
+    await notify(doc[k.owner], { title: `Your ${k.label} is back`, body: `CareerZ admin restored "${doc[k.name]}".`, link: '/dashboard' }).catch(() => {});
+    return { restored: true };
+  }
   if (doc.status !== 'removed_by_admin') throw fail('It is not removed.', 409);
   doc.status = doc.adminRemoval?.previousStatus || k.live;
   doc.adminRemoval = { by: null, at: null, reason: '', previousStatus: '' };

@@ -40,10 +40,10 @@ async function courseFilter(query = {}, { catalogue = true } = {}) {
   const words = String(query.q || '').split(/\s+/).filter((w) => w.length > 1).slice(0, 6);
   for (const w of words) and.push({ $or: ['title', 'subject', 'category', 'description'].map((f) => ({ [f]: { $regex: escape(w), $options: 'i' } })) });
   // Courses of institutions only while that institution is active and verified.
-  const verifiedInstitutions = await Institution.distinct('_id', { status: 'active', verificationStatus: 'approved' });
+  const verifiedInstitutions = await Institution.distinct('_id', { status: 'active', verificationStatus: 'approved', hiddenFromPublic: { $ne: true } });
   and.push(catalogue ? { institution: null } : { $or: [{ institution: null }, { institution: { $in: verifiedInstitutions } }] });
   if (query.country || query.city) {
-    const place = { status: 'active', verificationStatus: 'approved' };
+    const place = { status: 'active', verificationStatus: 'approved', hiddenFromPublic: { $ne: true } };
     if (query.country) place.country = await require('../utils/countryMatch').countryMatch(String(query.country));
     if (query.city) place.city = new RegExp(escape(query.city), 'i');
     const ids = await Institution.distinct('_id', place);
@@ -163,7 +163,7 @@ async function platformStats() {
     courseFilter({}).then((f) => Course.countDocuments(f)),
     verifiedCount('employer'),
     verifiedCount('education_agent'),
-    Institution.distinct('city', { status: 'active', verificationStatus: 'approved', city: { $nin: [null, ''] } }),
+    Institution.distinct('city', { status: 'active', verificationStatus: 'approved', hiddenFromPublic: { $ne: true }, city: { $nin: [null, ''] } }),
     User.distinct('city', { status: 'active', city: { $nin: [null, ''] } }),
     ScholarshipApplication.countDocuments({ status: 'approved' })
   ]);
@@ -176,7 +176,7 @@ async function platformStats() {
 // the homepage search finds something.
 async function searchOptions() {
   const [instCountries, jobCountries] = await Promise.all([
-    Institution.distinct('country', { status: 'active', verificationStatus: 'approved' }),
+    Institution.distinct('country', { status: 'active', verificationStatus: 'approved', hiddenFromPublic: { $ne: true } }),
     Job.distinct('country', { status: 'active' })
   ]);
   const codes = [...new Set([...instCountries, ...jobCountries].filter(Boolean).map((c) => String(c).toUpperCase()))];
@@ -192,7 +192,7 @@ async function citiesFor(country) {
   if (!code) return [];
   const re = new RegExp(`^${escape(code)}$`, 'i');
   const [a, b] = await Promise.all([
-    Institution.distinct('city', { status: 'active', verificationStatus: 'approved', country: re }),
+    Institution.distinct('city', { status: 'active', verificationStatus: 'approved', hiddenFromPublic: { $ne: true }, country: re }),
     Job.distinct('city', { status: 'active', country: re })
   ]);
   const seen = new Map();

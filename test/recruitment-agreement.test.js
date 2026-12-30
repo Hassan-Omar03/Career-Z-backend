@@ -41,7 +41,7 @@ before(async () => {
   await mongoose.connect(mongo.getUri());
   await account('Owner', 'institution');
   await account('Agent', 'education_agent', 'agency');
-  await model('User').updateOne({ _id: u.Agent._id }, { $set: { payoutAccount: { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Agent Account', accountNumber: 'PK36HABB0000001123456702' } } });
+  await model('User').updateOne({ _id: u.Agent._id }, { $set: { payoutAccount: { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Agent Account', accountNumber: 'PK13HABB0000001123456702' } } });
   await account('Pending', 'education_agent', 'individual', false);
   await account('Other', 'education_agent', 'individual');
   await account('Cand', 'student');
@@ -163,7 +163,7 @@ test('payment: no destination until Super Admin sets it; proof → admin verifie
   await model('Setting').updateOne({ key: 'platform_payment_account' }, { $set: { value: { accountTitle: 'CareerZ', bankName: 'UBL', accountNumber: '0833272270819' } } }, { upsert: true });
   expect(await api('Agent', 'POST', `/manual-payments/recruitment_invoice/${S.invoice}`, { phone: '03001234567', seller: { amount: 45000 } }), 403, 'agent cannot pay its own invoice');
   const q = (await api('Owner', 'GET', `/manual-payments/quote/recruitment_invoice/${S.invoice}`)).body.data;
-  assert.deepEqual([q.commission, q.sellerAmount, q.seller.account.accountNumber], [0, 45000, 'PK36HABB0000001123456702'], 'CareerZ fee 0%: the whole fee goes to the agent account named in the agreement');
+  assert.deepEqual([q.commission, q.sellerAmount, q.seller.account.accountNumber], [0, 45000, 'PK13HABB0000001123456702'], 'CareerZ fee 0%: the whole fee goes to the agent account named in the agreement');
   const sent = await api('Owner', 'POST', `/manual-payments/recruitment_invoice/${S.invoice}`, { phone: '03001234567', seller: { amount: 45000, transactionId: 'TRX778001', paidOn: new Date().toISOString(), file: { name: 'slip.png', data: png } } });
   expect(sent, 201);
   expect(await api('Owner', 'PATCH', `/manual-payments/${sent.body.data._id}/decide`, { decision: 'approve' }), 403, 'not an admin');

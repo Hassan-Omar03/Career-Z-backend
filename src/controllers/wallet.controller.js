@@ -28,7 +28,7 @@ const getPayoutAccount = asyncHandler(async (req, res) => {
   const SELLERS = ['institution_owner', 'academy_owner', 'teacher', 'marketplace_seller', 'education_agent'];
   const needed = (user?.roles || []).some((r) => SELLERS.includes(r)) || Boolean(await require('../models/Product').exists({ seller: req.user._id })) || Boolean(await require('../models/FundingRequest').exists({ requestedBy: req.user._id, status: 'open' }))
     || Boolean(await require('../models/Sponsorship').exists({ student: req.user._id, status: { $in: ['pending', 'active'] } }));
-  return ok(res, { account: user?.payoutAccount?.accountNumber ? user.payoutAccount : null, needed, banks: payoutAccount.BANKS, wallets: payoutAccount.WALLETS });
+  return ok(res, { account: user?.payoutAccount?.accountNumber ? user.payoutAccount : null, problem: payoutAccount.problemWith(user?.payoutAccount), needed, banks: payoutAccount.BANKS, wallets: payoutAccount.WALLETS });
 });
 const savePayoutAccount = asyncHandler(async (req, res) => {
   const account = { ...payoutAccount.normalize(req.body), updatedAt: new Date() };

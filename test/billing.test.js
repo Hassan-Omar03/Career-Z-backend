@@ -37,7 +37,7 @@ const data = async (who, method, path, body, code = 200) => { const r = await ap
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 let seq = 0;
 const leg = (amount) => ({ amount, transactionId: `TXN${Date.now()}${++seq}`, paidOn: new Date().toISOString(), file: { name: 'receipt.png', data: PNG } });
-const bank = { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Owner Account', accountNumber: 'PK36HABB0000001123456702' };
+const bank = { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Owner Account', accountNumber: 'PK13HABB0000001123456702' };
 const newFee = (amount) => model('Fee').create({ institution: school._id, student: u.Kid._id, recordedBy: u.Owner._id, title: `Fee ${amount}`, amount, currency: 'PKR', status: 'pending', dueDate: new Date(Date.now() + 864e5) });
 const quote = (who, kind, id, query = '') => api(who, 'GET', `/manual-payments/quote/${kind}/${id}${query}`);
 const payDirect = (who, kind, id, amount) => api(who, 'POST', `/manual-payments/${kind}/${id}`, { phone: '03001234567', seller: leg(amount) });

@@ -311,7 +311,7 @@ test('wallet withdrawal: admin-only review; approve completes, reject returns th
   await model('Wallet').create({ user: u.Kid._id, currency: 'PKR', available: 1000 });
   is(await api('Kid', 'POST', '/wallet/withdraw', { amount: 100, currency: 'PKR' }), 422, 'no payout account saved yet');
   is(await api('Kid', 'PUT', '/wallet/payout-account', { method: 'bank_transfer', bankName: 'UBL', accountTitle: 'Kid Student', accountNumber: 'PK78UNIL01090002722708' }), 422, 'a short IBAN');
-  is(await api('Kid', 'PUT', '/wallet/payout-account', { method: 'bank_transfer', bankName: 'Some Bank', accountTitle: 'Kid Student', accountNumber: '0833272270819' }), 422, 'an unknown bank');
+  is(await api('Kid', 'PUT', '/wallet/payout-account', { method: 'bank_transfer', bankName: 'Some Bank', accountTitle: 'Kid Student', accountNumber: 'PK78UNIL0109000272270819' }), 422, 'an unknown bank');
   is(await api('Kid', 'PUT', '/wallet/payout-account', { method: 'mobile_wallet', bankName: 'JazzCash', accountTitle: 'Kid Student', accountNumber: '0300123' }), 422, 'a short wallet number');
   is(await api('Kid', 'PUT', '/wallet/payout-account', { method: 'other', accountTitle: 'Kid Student', accountNumber: 'anything' }), 422, 'no free-text "other" method');
   is(await api('Kid', 'PUT', '/wallet/payout-account', { method: 'bank_transfer', bankName: 'UBL', accountTitle: 'Kid Student', accountNumber: 'pk78 unil 0109 0002 7227 0819' }), 200, 'a valid IBAN, typed with spaces');

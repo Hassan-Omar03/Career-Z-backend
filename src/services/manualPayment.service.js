@@ -36,7 +36,7 @@ async function savePlatformAccount(body = {}) {
     qr: String(body.qr || '')
   };
   if (!v.accountTitle || !v.bankName || !(v.accountNumber || v.iban)) throw fail('Enter the account title, bank and account number or IBAN.');
-  if (v.iban && !/^PK\d{2}[A-Z]{4}[0-9A-Z]{16}$/.test(v.iban)) throw fail('The IBAN is not valid.');
+  if (v.iban && !require('../utils/payoutAccount').ibanValid(v.iban)) throw fail('The IBAN is not valid.');
   if (v.qr && (!/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/.test(v.qr) || v.qr.length > 1.5 * 1024 * 1024)) throw fail('Upload the QR code as a PNG, JPG or WEBP image under 1 MB.');
   await Setting.findOneAndUpdate({ key: PLATFORM_ACCOUNT_KEY }, { key: PLATFORM_ACCOUNT_KEY, value: v }, { upsert: true });
   return v;

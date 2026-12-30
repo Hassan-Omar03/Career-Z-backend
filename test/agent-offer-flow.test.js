@@ -37,7 +37,7 @@ before(async () => {
   await mongoose.connect(mongo.getUri());
   await account('Owner', 'institution');
   await account('Agent', 'education_agent', 'agency');
-  await model('User').updateOne({ _id: u.Agent._id }, { $set: { payoutAccount: { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Agent Account', accountNumber: 'PK36HABB0000001123456702' } } });
+  await model('User').updateOne({ _id: u.Agent._id }, { $set: { payoutAccount: { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Agent Account', accountNumber: 'PK13HABB0000001123456702' } } });
   await account('Cand', 'student');
   await model('Resume').create({ user: u.Cand._id, skills: ['statistics'], summary: 'Stats graduate' });
   S.inst = await model('Institution').create({ name: 'City College', slug: 'city-college-ao', type: 'college', country: 'PK', city: 'Lahore', owner: u.Owner._id, verificationStatus: 'approved' });

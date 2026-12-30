@@ -71,14 +71,14 @@ test('the employer pays the agent commission: CareerZ fee first, then the agent 
   await model('Setting').create({ key: 'recruitment_platform_fee_percent', value: 10 });
   const c = await model('Commission').create({ agent: u.Agent._id, employer: u.Employer._id, job: jobId, rate: 8, amount: 5000, currency: 'PKR', status: 'pending' });
   is(await api('Employer', 'GET', `/manual-payments/quote/agent_commission/${c._id}`), 409, 'the agent has no account yet');
-  await model('User').updateOne({ _id: u.Agent._id }, { $set: { payoutAccount: { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Agent', accountNumber: 'PK36HABB0000001123456702' } } });
+  await model('User').updateOne({ _id: u.Agent._id }, { $set: { payoutAccount: { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Agent', accountNumber: 'PK13HABB0000001123456702' } } });
   is(await api('Agent', 'GET', `/manual-payments/quote/agent_commission/${c._id}`), 404, 'only the employer pays');
   const q = (await api('Employer', 'GET', `/manual-payments/quote/agent_commission/${c._id}`)).body.data;
   assert.deepEqual([q.commission, q.sellerAmount, q.seller.account], [500, 5000, null], 'CareerZ 10% on top; agent account hidden until it is confirmed');
   const fee = await api('Employer', 'POST', `/manual-payments/agent_commission/${c._id}`, { commission: leg(500) });
   is(fee, 201, 'CareerZ fee');
   is(await api('Boss', 'PATCH', `/manual-payments/${fee.body.data._id}/decide`, { decision: 'approve' }), 200, 'fee confirmed');
-  assert.equal((await api('Employer', 'GET', `/manual-payments/quote/agent_commission/${c._id}`)).body.data.seller.account.accountNumber, 'PK36HABB0000001123456702');
+  assert.equal((await api('Employer', 'GET', `/manual-payments/quote/agent_commission/${c._id}`)).body.data.seller.account.accountNumber, 'PK13HABB0000001123456702');
   is(await api('Employer', 'POST', `/manual-payments/agent_commission/${c._id}`, { seller: leg(5000) }), 201, 'agent paid');
   is(await api('Boss', 'PATCH', `/manual-payments/${fee.body.data._id}/decide`, { decision: 'approve' }), 200, 'approved');
   assert.equal((await model('Commission').findById(c._id)).status, 'paid');

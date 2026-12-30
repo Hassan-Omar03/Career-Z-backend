@@ -76,7 +76,7 @@ test('BUG-015: the same transfer sent twice, or twice at once, moves money once'
 });
 
 test('BUG-015: a repeated withdrawal request reserves the money once', async () => {
-  const body = { amount: 50, currency: 'PKR', method: 'mobile_wallet', provider: 'JazzCash', accountNumber: '03001234567', accountTitle: 'Sender Person', requestId: 'withdraw-key-0001' };
+  const body = { amount: 50, currency: 'PKR', method: 'mobile_wallet', provider: 'JazzCash', accountNumber: '03004821937', accountTitle: 'Sender Person', requestId: 'withdraw-key-0001' };
   const a = await call('POST', '/wallet/withdraw', body, S);
   const b = await call('POST', '/wallet/withdraw', body, S);
   assert.equal(a.status, 200);
@@ -98,11 +98,11 @@ test('BUG-016: escrow totals are kept apart by currency', async () => {
 });
 
 test('BUG-017: a backup copy reads the hidden fields too', async () => {
-  await User.updateOne({ _id: receiver._id }, { $set: { payoutAccount: { method: 'mobile_wallet', bankName: 'JazzCash', accountTitle: 'Receiver', accountNumber: '03001234567' } } });
+  await User.updateOne({ _id: receiver._id }, { $set: { payoutAccount: { method: 'mobile_wallet', bankName: 'JazzCash', accountTitle: 'Receiver', accountNumber: '03004821937' } } });
   const viaModel = await User.findById(receiver._id).lean();
   const viaCollection = await User.collection.findOne({ _id: receiver._id });
   assert.equal(viaModel.payoutAccount, undefined, 'normal reads hide it');
-  assert.equal(viaCollection.payoutAccount.accountNumber, '03001234567', 'the backup reads it');
+  assert.equal(viaCollection.payoutAccount.accountNumber, '03004821937', 'the backup reads it');
   const src = fs.readFileSync(path.join(__dirname, '../src/controllers/backup.controller.js'), 'utf8');
   assert.ok(!src.includes('Model.find().lean()') && !src.includes('Model.findById(ref.id).lean()'));
 });

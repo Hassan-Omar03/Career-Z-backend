@@ -38,6 +38,7 @@ const courseSchema = new mongoose.Schema(
     // product data. Public listings must always exclude these — never rely on matching a title
     // string, which is easy to forget to update and easy for a real course to collide with.
     testOnly: { type: Boolean, default: false },
+    adminRemoval: { by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }, at: { type: Date, default: null }, reason: { type: String, default: '' }, previousStatus: { type: String, default: '' } },
 
     // GPS/location attendance (spec: optional — browser/device location permission required).
     // When set, a student's GPS attendance check-in is only accepted inside this radius.

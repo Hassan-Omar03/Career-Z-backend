@@ -51,7 +51,7 @@ async function jobPublishers(base) {
   const [agents, employers] = await Promise.all([eligiblePublishers(posters, 'education_agent'), eligiblePublishers(posters, 'employer')]);
   return [...agents, ...employers];
 }
-const verifiedInstitutionIds = () => Institution.distinct('_id', { status: 'active', verificationStatus: 'approved' });
+const verifiedInstitutionIds = () => Institution.distinct('_id', { status: 'active', verificationStatus: 'approved', hiddenFromPublic: { $ne: true } });
 
 const openDeadline = () => ({ $or: [{ applicationDeadline: null }, { applicationDeadline: { $exists: false } }, { applicationDeadline: { $gte: new Date() } }] });
 
@@ -166,7 +166,7 @@ async function scholarshipDetail(id) {
 // ---------------------------------------------------------------- institutes
 const INSTITUTE_TYPES = ['school', 'college', 'university', 'academy', 'madrasa', 'tuition_center', 'training_institute', 'online_institute'];
 async function instituteFilter(query = {}) {
-  const and = [{ status: 'active', verificationStatus: 'approved' }];
+  const and = [{ status: 'active', verificationStatus: 'approved', hiddenFromPublic: { $ne: true } }];
   { const c = await require('../utils/countryMatch').countryMatch(query.country); if (c) and.push({ country: c }); }
   if (contains(query.city)) and.push({ city: contains(query.city) });
   if (INSTITUTE_TYPES.includes(query.type)) and.push({ type: query.type });

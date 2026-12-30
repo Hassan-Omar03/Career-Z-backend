@@ -77,6 +77,10 @@ const institutionSchema = new mongoose.Schema(
     location: { lat: { type: Number, default: null }, lng: { type: Number, default: null } },
 
     status: { type: String, enum: ['active', 'suspended', 'disabled'], default: 'active' },
+    // Hidden by a CareerZ admin (test or suspicious): off every public list and page, while its
+    // own people keep using their dashboards.
+    hiddenFromPublic: { type: Boolean, default: false },
+    adminRemoval: { by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }, at: { type: Date, default: null }, reason: { type: String, default: '' }, previousStatus: { type: String, default: '' } },
 
     // Master spec Part 17E "Subscription System" — every institution starts on Free; paid tiers
     // are 30-day purchases via JazzCash (see subscription.controller.js), not true recurring

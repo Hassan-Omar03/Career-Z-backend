@@ -115,7 +115,7 @@ async function findRecords({ type, query, country, city, limit }) {
     return { type, link: '/scholarships', count: rows.length, rows: rows.map((s) => ({ title: s.title, amount: `${s.currency} ${s.amount}`, country: s.country || 'any', deadline: day(s.applicationDeadline), seats: s.seatsAvailable, eligibility: String(s.eligibilityCriteria || '').slice(0, 300) })) };
   }
   if (type === 'institutions') {
-    const rows = await Institution.find({ verificationStatus: 'approved', ...place, ...textFilter(query, ['name', 'type', 'city', 'description']) }).select('name type city country description').limit(n).lean();
+    const rows = await Institution.find({ status: 'active', verificationStatus: 'approved', hiddenFromPublic: { $ne: true }, ...place, ...textFilter(query, ['name', 'type', 'city', 'description']) }).select('name type city country description').limit(n).lean();
     return { type, link: '/institutions', count: rows.length, rows: rows.map((i) => ({ name: i.name, type: i.type, location: [i.city, i.country].filter(Boolean).join(', '), about: String(i.description || '').slice(0, 240) })) };
   }
   if (type === 'marketplace') {

@@ -58,7 +58,10 @@ const updateProgramBilling = asyncHandler(async (req, res) => {
   ];
   allowed.forEach((f) => { if (req.body[f] !== undefined) program[f] = req.body[f]; });
   await program.save();
-  return ok(res, program, 'Billing configuration saved.');
+  // Students already admitted keep the plan they agreed to, unless the institution asks for it here.
+  if (req.body.applyToStudents !== true) return ok(res, program, 'Billing configuration saved.');
+  const students = await feeSchedule.applyBillingToStudents(program, req.user._id);
+  return ok(res, { ...program.toObject(), students }, 'Billing configuration saved.');
 });
 
 // GET /api/institution-fees/:institutionId/schedules — every student's agreed fee-plan snapshot.

@@ -72,7 +72,7 @@ test('registration rejects a bad email or name and creates nothing', async () =>
 });
 
 test('withdrawals and transfers refuse bad amounts and leave the balance alone', async () => {
-  const account = { method: 'mobile_wallet', provider: 'JazzCash', accountNumber: '03001234567', accountTitle: 'Sender Person' };
+  const account = { method: 'mobile_wallet', provider: 'JazzCash', accountNumber: '03004821937', accountTitle: 'Sender Person' };
   for (const amount of [-5, 0, 0.001, 1.234, 2e9, 1e308, '10', { $gt: 0 }, null]) {
     assert.equal((await call('POST', '/wallet/withdraw', { amount, currency: 'PKR', ...account }, token)).status, 422, 'withdraw ' + amount);
     assert.equal((await call('POST', '/wallet/transfer', { recipientEmail: 'receiver@input.test', amount, currency: 'PKR' }, token)).status, 422, 'transfer ' + amount);
@@ -87,7 +87,7 @@ test('withdrawals and transfers refuse bad amounts and leave the balance alone',
 test('correct withdrawals and transfers still go through', async () => {
   const sent = await call('POST', '/wallet/transfer', { recipientEmail: 'receiver@input.test', amount: 19.99, currency: 'PKR', note: 'Books' }, token);
   assert.equal(sent.status, 200);
-  const out = await call('POST', '/wallet/withdraw', { amount: 100.5, currency: 'PKR', method: 'mobile_wallet', provider: 'JazzCash', accountNumber: '03001234567', accountTitle: 'Sender Person' }, token);
+  const out = await call('POST', '/wallet/withdraw', { amount: 100.5, currency: 'PKR', method: 'mobile_wallet', provider: 'JazzCash', accountNumber: '03004821937', accountTitle: 'Sender Person' }, token);
   assert.equal(out.status, 200);
   assert.equal(await balance(), 879.51);
   assert.equal((await Wallet.findOne({ user: other._id, currency: 'PKR' }).lean()).available, 19.99);

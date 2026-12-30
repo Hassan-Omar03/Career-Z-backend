@@ -170,7 +170,7 @@ test('invalid monetary input never changes the ledger', async () => {
 });
 test('a withdrawal without the account holder\'s name is rejected, and a valid request gets a findable receipt immediately — before any admin review', async () => {
   await assert.rejects(invoke(wallet.requestWithdrawal, {
-    body: { currency: 'USD', amount: 40, payoutMethod: 'bank_transfer', bankName: 'UBL', accountNumber: '0833272270819' }
+    body: { currency: 'USD', amount: 40, payoutMethod: 'bank_transfer', bankName: 'UBL', accountNumber: 'PK78UNIL0109000272270819' }
   }), { statusCode: 422 });
   assert.equal((await Wallet.findOne({ user: sender._id })).available, 100, 'rejected request touches no balance');
 
@@ -187,14 +187,14 @@ test('a withdrawal without the account holder\'s name is rejected, and a valid r
 test('withdrawal ledger failure restores the available and pending balances', async (t) => {
   t.mock.method(WalletTransaction, 'create', () => { throw new Error('Injected withdrawal ledger failure'); });
   await assert.rejects(invoke(wallet.requestWithdrawal, {
-    body: { currency: 'USD', amount: 40, payoutMethod: 'bank_transfer', bankName: 'UBL', accountNumber: '0833272270819', accountTitle: 'Test Sender' }
+    body: { currency: 'USD', amount: 40, payoutMethod: 'bank_transfer', bankName: 'UBL', accountNumber: 'PK78UNIL0109000272270819', accountTitle: 'Test Sender' }
   }), /Injected/);
   const balance = await Wallet.findOne({ user: sender._id });
   assert.equal(balance.available, 100);
   assert.equal(balance.pending, 0);
 });
 test('concurrent withdrawal requests cannot reserve the same funds twice', async () => {
-  const request = { body: { currency: 'USD', amount: 80, payoutMethod: 'bank_transfer', bankName: 'UBL', accountNumber: '0833272270819', accountTitle: 'Test Sender' } };
+  const request = { body: { currency: 'USD', amount: 80, payoutMethod: 'bank_transfer', bankName: 'UBL', accountNumber: 'PK78UNIL0109000272270819', accountTitle: 'Test Sender' } };
   const results = await Promise.allSettled([invoke(wallet.requestWithdrawal, request), invoke(wallet.requestWithdrawal, request)]);
   assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
   const balance = await Wallet.findOne({ user: sender._id });
@@ -203,7 +203,7 @@ test('concurrent withdrawal requests cannot reserve the same funds twice', async
   assert.equal(await WalletTransaction.countDocuments({ type: 'withdrawal' }), 1);
 });
 test('concurrent withdrawal reviews release reserved funds only once', async () => {
-  const result = await invoke(wallet.requestWithdrawal, { body: { currency: 'USD', amount: 40, payoutMethod: 'bank_transfer', bankName: 'UBL', accountNumber: '0833272270819', accountTitle: 'Test Sender' } });
+  const result = await invoke(wallet.requestWithdrawal, { body: { currency: 'USD', amount: 40, payoutMethod: 'bank_transfer', bankName: 'UBL', accountNumber: 'PK78UNIL0109000272270819', accountTitle: 'Test Sender' } });
   const request = { body: { decision: 'rejected' }, params: { id: result.body.data.id } };
   const results = await Promise.allSettled([invoke(wallet.reviewWithdrawal, request), invoke(wallet.reviewWithdrawal, request)]);
   assert.equal(results.filter((item) => item.status === 'fulfilled').length, 1);

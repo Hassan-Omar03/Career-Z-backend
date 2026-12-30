@@ -35,7 +35,7 @@ async function api(who, method, path, body) {
 }
 const is = (r, code, msg) => assert.equal(r.status, code, `${msg} → ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
 const data = async (who, method, path, body, code = 200) => { const r = await api(who, method, path, body); is(r, code, `${who} ${method} ${path}`); return r.body.data; };
-const bank = { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Owner Account', accountNumber: 'PK36HABB0000001123456702' };
+const bank = { method: 'bank_transfer', bankName: 'HBL', accountTitle: 'Owner Account', accountNumber: 'PK13HABB0000001123456702' };
 const newFee = (amount) => model('Fee').create({ institution: school._id, student: u.Kid._id, recordedBy: u.Owner._id, title: `Fee ${amount}`, amount, currency: 'PKR', status: 'pending', dueDate: new Date(Date.now() + 864e5) });
 const quote = (who, kind, id, query = '') => api(who, 'GET', `/manual-payments/quote/${kind}/${id}${query}`);
 const signAs = async (who, category) => {
