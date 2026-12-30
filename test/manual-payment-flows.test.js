@@ -320,9 +320,9 @@ test('wallet withdrawal: admin-only review; approve completes, reject returns th
   const body = { amount: 400, currency: 'PKR' };
   is(await api('Kid', 'POST', '/wallet/withdraw', { ...body, amount: 5000 }), 422, 'more than the balance');
   const w1 = await api('Kid', 'POST', '/wallet/withdraw', body);
-  const w2 = await api('Kid', 'POST', '/wallet/withdraw', { ...body, method: 'mobile_wallet', bankName: 'Easypaisa', accountTitle: 'Kid Student', accountNumber: '+92 300 1234567' });
+  const w2 = await api('Kid', 'POST', '/wallet/withdraw', { ...body, method: 'mobile_wallet', bankName: 'Easypaisa', accountTitle: 'Kid Student', accountNumber: '+92 300 4821937' });
   assert.match((await model('WalletTransaction').findById(w1.body.data.id)).payoutDetails, /Kid Student — UBL account PK78UNIL0109000272270819/);
-  assert.match((await model('WalletTransaction').findById(w2.body.data.id)).payoutDetails, /Easypaisa wallet 03001234567/);
+  assert.match((await model('WalletTransaction').findById(w2.body.data.id)).payoutDetails, /Easypaisa wallet 03004821937/);
   is(w1, 200, 'w1'); is(w2, 200, 'w2');
   is(await api('Owner', 'GET', '/wallet/withdrawals/pending'), 403, 'non-admin list');
   is(await api('Owner', 'PATCH', `/wallet/withdrawals/${w1.body.data.id}/review`, { decision: 'approved' }), 403, 'non-admin review');
